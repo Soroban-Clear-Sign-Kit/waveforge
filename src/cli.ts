@@ -254,9 +254,9 @@ const isMain = process.argv[1] !== undefined && (
 
 if (isMain) {
   main().then((code) => {
-    process.exit(code);
+    process.exitCode = code;
   }).catch((err: unknown) => {
     console.error(`Fatal error: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
+    process.exitCode = 2;
   });
 }

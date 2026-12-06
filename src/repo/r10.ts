@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { StrKey } from "@stellar/stellar-sdk";
 import type { CheckResult } from "../report.js";
 import { dirExists, fileExists } from "../util/fs.js";
 
@@ -94,6 +93,9 @@ export async function r10Check(root: string, _options?: unknown): Promise<CheckR
       if (!SECRET_SEED_REGEX.test(content)) {
         continue;
       }
+
+      // Lazy-load StrKey only when a candidate secret seed matches
+      const { StrKey } = await import("@stellar/stellar-sdk");
 
       // Reset regex index and scan line by line
       SECRET_SEED_REGEX.lastIndex = 0;
