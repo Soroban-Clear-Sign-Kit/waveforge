@@ -3,7 +3,6 @@
 | Package | Version | Date |
 | --- | --- | --- |
 | @stellar/stellar-sdk | 17.2.1 | 2026-10-15 |
-| zod | 4.6.7 | 2026-10-15 |
 | yaml | 2.9.1 | 2026-10-15 |
 | smol-toml | 1.9.1 | 2026-10-15 |
 | typescript | 5.8.3 | 2026-10-15 |

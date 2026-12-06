@@ -5,6 +5,34 @@ All notable changes to `waveforge-stellar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-05
+
+### Added
+- **Deeper On-Chain Soroban Verification (`R8`)**:
+  - Verifies backing `LedgerKey.contractCode` Wasm entries on-chain for live Wasm contracts (`verifyWasmCode` option; enabled by default for live RPC) and reports Wasm bytecode size in evidence.
+  - Warns when a live contract's remaining TTL (`liveUntilLedgerSeq - latestLedger`) falls below `minTtlLedgers` (default `5000` ledgers) so maintainers extend TTL before archival.
+  - Discovers contract IDs in `deployments.json`, `contracts/deployments.json`, `.stellar/deployments.json`, `stellar.toml`, `.well-known/stellar.toml`, and `public/.well-known/stellar.toml` in addition to `README.md` and `docs/*.md`.
+  - Updated opt-in live Stellar Testnet integration test (`RUN_INTEGRATION=1`) to default to the deterministic testnet native XLM Stellar Asset Contract (`Asset.native().contractId(Networks.TESTNET)`).
+- **Runnable End-to-End Soroban Demo**:
+  - Added `examples/soroban-demo/` with a minimal Soroban vault contract (`#[contractimpl]`, `require_auth`, instance/persistent `extend_ttl`), CI workflow, deploy script, `deployments.json`, sample Soroban Wave issue, and `< 5 minute` walkthrough with expected output.
+- **Property-Based Fuzz & Failure-Path Tests**:
+  - Added `test/fuzz.test.ts` fuzzing `runIssueLint`, `stripRustCommentsAndStrings`, `analyzeRustSource`, `r10Check` secret-masking across all formatters, `r8Check` RPC error/corrupted-StrKey failure paths, and `formatSarif`.
+- **Architecture & Contributor Docs**:
+  - Added `docs/ARCHITECTURE.md` and documented honest static-analysis and RPC limitations in `README.md`.
+  - Authored 6 new contributor-ready seed issues (`docs/seed-issues/10.md`–`15.md`) and refreshed `docs/seed-issues.md`.
+
+### Changed
+- **Hardened Rust Static Analysis (`R11` & `R12`)**:
+  - Added shared comment- and string-literal-aware Rust scanner (`src/repo/rust-scan.ts`) preserving exact line numbers across `//`, nested `/* ... */`, `"..."`, `r#"..."#`, and char literals.
+  - `R11` now skips `test.rs`/`tests/` and `#[cfg(test)]` blocks and reports covered storage tiers (`instance`, `persistent`, `temporary`).
+  - `R12` now scopes analysis to `#[contractimpl]` blocks when present, ignores commented-out `require_auth()` calls, and exempts Protocol 22 `__constructor`.
+- **Performance & Dependencies**:
+  - Lazy-loaded `@stellar/stellar-sdk` in `R8` and `R10` so non-RPC CLI commands (`--help`, `issue`, `init-action`, `--offline`) avoid SDK startup overhead.
+  - Removed unused `zod` runtime dependency from `package.json` and `VERSIONS.md`.
+
+### Fixed
+- **Windows CLI Clean Exit**: Replaced `process.exit(code)` with `process.exitCode = code` in `src/cli.ts` to avoid libuv `UV_HANDLE_CLOSING` assertion crashes on Windows after live RPC requests.
+
 ## [0.2.0] - 2026-11-18
 
 ### Added

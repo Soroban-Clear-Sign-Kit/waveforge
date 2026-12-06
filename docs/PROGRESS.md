@@ -424,3 +424,25 @@
   - `node dist/cli.js repo . --offline`: passed (100% score; R1–R6, R9–R10 PASS; R7, R8, R11–R13 SKIP)
   - `node .\node_modules\vitest\vitest.mjs run`: passed (14 test files passed; 143 passed, 1 skipped integration test)
 - **Open issues**: None.
+
+
+## 2026-12-05 - Step 21: Stellar Wave Appeal Hardening & v0.3.0 Preparation
+- **What was built**:
+  - **Performance & dependencies**: Lazy-loaded `@stellar/stellar-sdk` in `src/repo/r8.ts` and `src/repo/r10.ts`; removed unused `zod` dependency from `package.json`, `pnpm-lock.yaml`, and `VERSIONS.md`; replaced `process.exit(code)` with `process.exitCode = code` in `src/cli.ts` to fix Windows libuv `UV_HANDLE_CLOSING` crashes after live RPC calls.
+  - **Deeper Stellar/Soroban on-chain verification (`R8`)**: Added backing `LedgerKey.contractCode` Wasm verification (`verifyWasmCode`), low-TTL expiration warnings (`minTtlLedgers`, default `5000`), manifest discovery (`deployments.json`, `stellar.toml`), and a zero-config live Stellar Testnet integration test (`RUN_INTEGRATION=1`) against the deterministic testnet native XLM Stellar Asset Contract.
+  - **Hardened Rust static analysis (`R11` & `R12`)**: Added shared comment- and string-literal-aware Rust scanner (`src/repo/rust-scan.ts`); updated `R11` to ignore test files/`#[cfg(test)]`/comments and report storage tiers (`instance`, `persistent`, `temporary`); updated `R12` to scope analysis to `#[contractimpl]` blocks, ignore commented-out `require_auth()`, and exempt Protocol 22 `__constructor`.
+  - **Runnable end-to-end demo**: Added `examples/soroban-demo/` with minimal Soroban vault contract, CI workflow, deploy script, `deployments.json`, sample Soroban issue, and `<5 minute` walkthrough with verified live testnet expected output.
+  - **Property-based fuzz & regression tests**: Added `test/fuzz.test.ts` (100 deterministic Markdown fuzz trials, 100 adversarial Rust fuzz trials, 25 random Keypair secret-masking invariant checks across all formatters, R8 failure paths, SARIF edge cases, and demo regression test).
+  - **Docs & contributor readiness**: Added `docs/ARCHITECTURE.md`, honest known limitations in `README.md`, 6 new 100%-linted contributor seed issues (`docs/seed-issues/10.md`–`15.md`), updated `docs/seed-issues.md`, `docs/API.md`, `docs/DECISIONS.md`, `CHANGELOG.md`, and bumped version to `0.3.0`.
+- **Commands run with results**:
+  - `pnpm remove zod --lockfile-only`: passed (removed `zod 4.6.7`)
+  - `node .\node_modules\tsup\dist\cli-default.js`: passed (`dist/index.js`, `dist/cli.js`, `dist/index.d.ts`)
+  - `node .\node_modules\typescript\bin\tsc --noEmit`: passed (0 errors)
+  - `node .\node_modules\eslint\bin\eslint.js .`: passed (0 errors, 0 warnings)
+  - `$env:RUN_INTEGRATION="1"; node .\node_modules\vitest\vitest.mjs run test/r8.test.ts`: passed (17/17 including live Stellar Testnet RPC check)
+  - `node .\node_modules\vitest\vitest.mjs run --coverage`: passed (15 test files, 155 passed, 1 skipped; 93.69% lines, 92.06% statements; runtime dropped from 283.3s to 118.3s)
+  - `node dist/cli.js repo examples/soroban-demo --network=testnet`: passed (exit code 0, 100% score, R1–R13 all PASS against live testnet)
+  - `node dist/cli.js issue examples/soroban-demo/sample-issue.md`: passed (exit code 0, 100% score)
+  - `node dist/cli.js issue docs/seed-issues/<10-15>.md --min-score=100`: all 6 passed (100% score each)
+  - `npm pack --dry-run`: passed (`waveforge-stellar-0.3.0.tgz`, 8 files, 117.5 kB)
+- **Open issues**: Publish `waveforge-stellar@0.3.0` to npm, tag/release `v0.3.0` on GitHub, open new issues `10`–`15`, and triage/close stale external PRs `#10`–`#19` on GitHub.
