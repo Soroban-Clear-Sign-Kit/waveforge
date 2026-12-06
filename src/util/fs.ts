@@ -51,7 +51,7 @@ export async function findFiles(
   return results;
 }
 
-const RUST_IGNORED_DIRS = new Set(["target", "node_modules", ".git", "dist", "fixtures"]);
+const RUST_IGNORED_DIRS = new Set(["target", "node_modules", ".git", "dist", "fixtures", "examples"]);
 
 export async function findRustFiles(dir: string): Promise<string[]> {
   return findFiles(dir, /\.rs$/, RUST_IGNORED_DIRS);

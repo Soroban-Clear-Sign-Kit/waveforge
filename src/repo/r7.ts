@@ -31,7 +31,8 @@ async function findCargoTomlFiles(dir: string): Promise<string[]> {
           entry.name !== "node_modules" &&
           entry.name !== ".git" &&
           entry.name !== "dist" &&
-          entry.name !== "fixtures"
+          entry.name !== "fixtures" &&
+          entry.name !== "examples"
         ) {
           results.push(...(await findCargoTomlFiles(path.join(dir, entry.name))));
         }

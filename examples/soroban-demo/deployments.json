@@ -1,0 +1,6 @@
+{
+  "network": "testnet",
+  "contracts": {
+    "nativeXlmSac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+  }
+}
