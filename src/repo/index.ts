@@ -48,6 +48,8 @@ export interface CheckOptions {
   rpcUrl?: string;
   rpc?: import("./r8.js").RpcClientLike;
   sorobanCratesFound?: boolean;
+  minTtlLedgers?: number;
+  verifyWasmCode?: boolean;
 }
 
 export type RepoOptions = CheckOptions;

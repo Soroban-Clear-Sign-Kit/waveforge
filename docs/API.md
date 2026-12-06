@@ -37,6 +37,8 @@ function runRepoChecks(
   - `rpcUrl` *(string)*: Explicit Soroban RPC URL. Required when targeting `"mainnet"`.
   - `rpc` *(RpcClientLike)*: Custom or mock RPC client satisfying `getLedgerEntries` for testing.
   - `sorobanCratesFound` *(boolean)*: Optional pre-computed flag indicating whether Soroban crates were detected.
+  - `minTtlLedgers` *(number, default: `5000`)*: Minimum remaining TTL ledgers before `R8` warns about upcoming archival.
+  - `verifyWasmCode` *(boolean)*: Whether `R8` also fetches backing `LedgerKey.contractCode` entries for Wasm contracts (defaults to `true` for live RPC, `false` for injected mock RPC).
 
 #### Example
 ```typescript
@@ -260,6 +262,8 @@ interface RepoOptions {
   rpcUrl?: string;
   rpc?: import("./r8.js").RpcClientLike;
   sorobanCratesFound?: boolean;
+  minTtlLedgers?: number;
+  verifyWasmCode?: boolean;
 }
 ```
 

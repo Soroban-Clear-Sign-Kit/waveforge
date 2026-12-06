@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { Contract, StrKey, xdr } from "@stellar/stellar-sdk";
+import { Asset, Contract, Networks, StrKey, xdr } from "@stellar/stellar-sdk";
 import { r8Check, type RpcClientLike } from "../src/repo/r8.js";
 import { runRepoChecks } from "../src/repo/index.js";
 
@@ -361,15 +361,165 @@ describe("R8 - On-chain contract ID check", () => {
     }
   });
 
+  it("warns when live contract TTL is below minTtlLedgers threshold", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-lowttl-"));
+    try {
+      const contractId = makeContractId(80);
+      await fs.writeFile(path.join(tmpDir, "README.md"), `Contract: ${contractId}\n`);
+
+      const exec = xdr.ContractExecutable.contractExecutableStellarAsset();
+      const entry = makeContractInstanceEntry(contractId, exec);
+
+      const fakeRpc: RpcClientLike = {
+        async getLedgerEntries() {
+          return {
+            latestLedger: 100000,
+            entries: [
+              {
+                key: entry.key,
+                val: entry.val,
+                liveUntilLedgerSeq: 101000, // only 1000 ledgers remaining < default 5000
+              },
+            ],
+          };
+        },
+      };
+
+      const res = await r8Check(tmpDir, { rpc: fakeRpc });
+      expect(res.id).toBe("R8");
+      expect(res.status).toBe("warn");
+      expect(res.message).toContain("critically low TTL");
+      expect(res.evidence?.[0]).toContain("TTL expiring soon: 1000 ledgers remaining");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("discovers contract IDs in deployments.json and stellar.toml", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-manifests-"));
+    try {
+      const id1 = makeContractId(81);
+      const id2 = makeContractId(82);
+      await fs.writeFile(
+        path.join(tmpDir, "deployments.json"),
+        JSON.stringify({ testnet: { vault: id1 } }, null, 2),
+      );
+      await fs.mkdir(path.join(tmpDir, ".well-known"), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, ".well-known", "stellar.toml"),
+        `VERSION="2.2.0"\nCONTRACT_ID="${id2}"\n`,
+      );
+
+      const entry1 = makeContractInstanceEntry(id1, xdr.ContractExecutable.contractExecutableStellarAsset());
+      const entry2 = makeContractInstanceEntry(id2, xdr.ContractExecutable.contractExecutableStellarAsset());
+
+      const fakeRpc: RpcClientLike = {
+        async getLedgerEntries() {
+          return {
+            latestLedger: 10000,
+            entries: [
+              { key: entry1.key, val: entry1.val, liveUntilLedgerSeq: 50000 },
+              { key: entry2.key, val: entry2.val, liveUntilLedgerSeq: 50000 },
+            ],
+          };
+        },
+      };
+
+      const res = await r8Check(tmpDir, { rpc: fakeRpc });
+      expect(res.status).toBe("pass");
+      expect(res.message).toContain("All 2 contract ID(s) verified");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies backing Wasm contractCode entry when verifyWasmCode is enabled", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-wasmcode-"));
+    try {
+      const contractId = makeContractId(83);
+      await fs.writeFile(path.join(tmpDir, "README.md"), `Contract: ${contractId}\n`);
+
+      const wasmHash = new Uint8Array(32).fill(0xab);
+      const instanceEntry = makeContractInstanceEntry(
+        contractId,
+        xdr.ContractExecutable.contractExecutableWasm(wasmHash),
+      );
+      const codeKey = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: wasmHash }));
+      const codeVal = xdr.LedgerEntryData.contractCode(
+        new xdr.ContractCodeEntry({
+          ext: xdr.ContractCodeEntryExt.v0(),
+          hash: wasmHash,
+          code: new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+        }),
+      );
+
+      let callCount = 0;
+      const fakeRpc: RpcClientLike = {
+        async getLedgerEntries() {
+          callCount++;
+          if (callCount === 1) {
+            return {
+              latestLedger: 10000,
+              entries: [{ key: instanceEntry.key, val: instanceEntry.val, liveUntilLedgerSeq: 50000 }],
+            };
+          }
+          return {
+            latestLedger: 10000,
+            entries: [{ key: codeKey, val: codeVal, liveUntilLedgerSeq: 50000 }],
+          };
+        },
+      };
+
+      const res = await r8Check(tmpDir, { rpc: fakeRpc, verifyWasmCode: true });
+      expect(callCount).toBe(2);
+      expect(res.status).toBe("pass");
+      expect(res.evidence?.some((e) => e.includes("Wasm code verified (8 bytes)"))).toBe(true);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("warns when backing Wasm contractCode entry is missing on-chain", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-wasm-missing-"));
+    try {
+      const contractId = makeContractId(84);
+      await fs.writeFile(path.join(tmpDir, "README.md"), `Contract: ${contractId}\n`);
+
+      const wasmHash = new Uint8Array(32).fill(0xcd);
+      const instanceEntry = makeContractInstanceEntry(
+        contractId,
+        xdr.ContractExecutable.contractExecutableWasm(wasmHash),
+      );
+
+      let callCount = 0;
+      const fakeRpc: RpcClientLike = {
+        async getLedgerEntries() {
+          callCount++;
+          if (callCount === 1) {
+            return {
+              latestLedger: 10000,
+              entries: [{ key: instanceEntry.key, val: instanceEntry.val, liveUntilLedgerSeq: 50000 }],
+            };
+          }
+          return { latestLedger: 10000, entries: [] };
+        },
+      };
+
+      const res = await r8Check(tmpDir, { rpc: fakeRpc, verifyWasmCode: true });
+      expect(res.status).toBe("warn");
+      expect(res.message).toContain("missing live backing Wasm code");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   // Integration test skipped unless RUN_INTEGRATION=1
+  // Defaults to the deterministic Stellar Testnet native XLM Stellar Asset Contract when TESTNET_CONTRACT_ID is unset.
   it.skipIf(!process.env.RUN_INTEGRATION)(
-    "checks TESTNET_CONTRACT_ID from environment on real Stellar testnet",
+    "verifies a real contract on live Stellar testnet RPC",
     async () => {
-      const testnetContractId = process.env.TESTNET_CONTRACT_ID;
-      if (!testnetContractId) {
-        console.warn("RUN_INTEGRATION is enabled, but TESTNET_CONTRACT_ID is not set in env.");
-        return;
-      }
+      const testnetContractId =
+        process.env.TESTNET_CONTRACT_ID || Asset.native().contractId(Networks.TESTNET);
 
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-integration-"));
       try {
@@ -380,7 +530,8 @@ describe("R8 - On-chain contract ID check", () => {
 
         const res = await r8Check(tmpDir, { network: "testnet" });
         expect(res.id).toBe("R8");
-        expect(["pass", "warn", "skipped"]).toContain(res.status);
+        expect(res.status).toBe("pass");
+        expect(res.evidence?.[0]).toContain(testnetContractId);
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

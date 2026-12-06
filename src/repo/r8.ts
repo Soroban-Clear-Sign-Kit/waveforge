@@ -1,21 +1,19 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import {
-  Contract,
-  StrKey,
-  rpc,
-  xdr,
-} from "@stellar/stellar-sdk";
+import type { xdr as XdrTypes } from "@stellar/stellar-sdk";
 import type { CheckResult } from "../report.js";
 import { dirExists, fileExists, readTextFile } from "../util/fs.js";
 import { r7Check } from "./r7.js";
 
+/** Default minimum remaining TTL ledgers (~7 hours at ~5s/ledger) before warning about upcoming archival. */
+export const DEFAULT_MIN_TTL_LEDGERS = 5000;
+
 export interface RpcClientLike {
-  getLedgerEntries(...keys: xdr.LedgerKey[]): Promise<{
+  getLedgerEntries(...keys: XdrTypes.LedgerKey[]): Promise<{
     latestLedger: number;
     entries: Array<{
-      key: xdr.LedgerKey;
-      val: xdr.LedgerEntryData;
+      key: XdrTypes.LedgerKey;
+      val: XdrTypes.LedgerEntryData;
       liveUntilLedgerSeq?: number;
       lastModifiedLedgerSeq?: number;
     }>;
@@ -28,15 +26,28 @@ export interface R8CheckOptions {
   rpcUrl?: string;
   rpc?: RpcClientLike;
   sorobanCratesFound?: boolean;
+  /** Warn if a live contract's remaining TTL (liveUntilLedgerSeq - latestLedger) is below this threshold. */
+  minTtlLedgers?: number;
+  /** Verify backing LedgerKey.contractCode Wasm entries on-chain (defaults to true for live RPC, false for injected mock RPC). */
+  verifyWasmCode?: boolean;
 }
 
-interface CandidateContractId {
+export interface CandidateContractId {
   id: string;
   file: string;
   line: number;
 }
 
-async function findCandidateContractIds(root: string): Promise<CandidateContractId[]> {
+const MANIFEST_CANDIDATES = [
+  "deployments.json",
+  path.join("contracts", "deployments.json"),
+  path.join(".stellar", "deployments.json"),
+  "stellar.toml",
+  path.join(".well-known", "stellar.toml"),
+  path.join("public", ".well-known", "stellar.toml"),
+];
+
+export async function findCandidateContractIds(root: string): Promise<CandidateContractId[]> {
   const candidates: CandidateContractId[] = [];
   const filesToScan: string[] = [];
 
@@ -56,6 +67,13 @@ async function findCandidateContractIds(root: string): Promise<CandidateContract
       }
     } catch {
       // ignore unreadable docs directory
+    }
+  }
+
+  for (const relManifest of MANIFEST_CANDIDATES) {
+    const manifestPath = path.join(root, relManifest);
+    if (await fileExists(manifestPath)) {
+      filesToScan.push(manifestPath);
     }
   }
 
@@ -86,6 +104,36 @@ async function findCandidateContractIds(root: string): Promise<CandidateContract
 export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise<CheckResult> {
   const candidates = await findCandidateContractIds(root);
 
+  // Handle case with no candidate IDs found before loading @stellar/stellar-sdk
+  if (candidates.length === 0) {
+    let sorobanFound = options.sorobanCratesFound;
+    if (sorobanFound === undefined) {
+      const r7Result = await r7Check(root);
+      sorobanFound = r7Result.status !== "skipped";
+    }
+
+    if (sorobanFound) {
+      return {
+        id: "R8",
+        title: "On-Chain Contract Verification",
+        status: "warn",
+        message: "No contract IDs found in README.md, docs/*.md, or deployment manifests despite Soroban crates present.",
+        fix: "Document deployed contract IDs in README.md, docs/, deployments.json, or stellar.toml.",
+      };
+    }
+
+    return {
+      id: "R8",
+      title: "On-Chain Contract Verification",
+      status: "skipped",
+      message: "No contract IDs found in README.md, docs/*.md, or deployment manifests.",
+      fix: "Document deployed contract IDs in README.md or docs/ when deployed.",
+    };
+  }
+
+  // Lazy-load @stellar/stellar-sdk only when candidate contract IDs exist
+  const { Contract, StrKey, rpc, xdr } = await import("@stellar/stellar-sdk");
+
   // Group candidates into valid and invalid StrKey
   const invalidCandidates: CandidateContractId[] = [];
   const validIdsMap = new Map<string, CandidateContractId[]>();
@@ -100,33 +148,6 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
     }
   }
 
-  // Handle case with no candidate IDs found
-  if (candidates.length === 0) {
-    let sorobanFound = options.sorobanCratesFound;
-    if (sorobanFound === undefined) {
-      const r7Result = await r7Check(root);
-      sorobanFound = r7Result.status !== "skipped";
-    }
-
-    if (sorobanFound) {
-      return {
-        id: "R8",
-        title: "On-Chain Contract Verification",
-        status: "warn",
-        message: "No contract IDs found in README.md or docs/*.md despite Soroban crates present.",
-        fix: "Document deployed contract IDs in README.md or docs/.",
-      };
-    }
-
-    return {
-      id: "R8",
-      title: "On-Chain Contract Verification",
-      status: "skipped",
-      message: "No contract IDs found in README.md or docs/*.md.",
-      fix: "Document deployed contract IDs in README.md or docs/ when deployed.",
-    };
-  }
-
   // If there are only invalid StrKey candidates
   if (validIdsMap.size === 0 && invalidCandidates.length > 0) {
     return {
@@ -135,7 +156,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       status: "warn",
       message: `Invalid contract ID StrKey checksum found: ${invalidCandidates.map((c) => `${c.id} (${c.file}:${c.line})`).join(", ")}.`,
       evidence: invalidCandidates.map((c) => `Invalid StrKey: ${c.id} at ${c.file}:${c.line}`),
-      fix: "Ensure contract IDs in README.md and docs/*.md are valid StrKey-encoded Soroban contract addresses (C...).",
+      fix: "Ensure contract IDs in README.md, docs/*.md, and manifests are valid StrKey-encoded Soroban contract addresses (C...).",
     };
   }
 
@@ -177,8 +198,8 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
 
   // Build contract instance ledger keys
   const validIds = Array.from(validIdsMap.keys());
-  const keyMap = new Map<string, xdr.LedgerKey>();
-  const keys: xdr.LedgerKey[] = [];
+  const keyMap = new Map<string, XdrTypes.LedgerKey>();
+  const keys: XdrTypes.LedgerKey[] = [];
 
   for (const id of validIds) {
     const contract = new Contract(id);
@@ -193,24 +214,14 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
     keys.push(key);
   }
 
+  const rpcClient: RpcClientLike =
+    options.rpc ?? new rpc.Server(rpcUrl!, { timeout: 10000, allowHttp: true });
+
   // Call getLedgerEntries in one batch with 10s timeout
-  let response: {
-    latestLedger: number;
-    entries: Array<{
-      key: xdr.LedgerKey;
-      val: xdr.LedgerEntryData;
-      liveUntilLedgerSeq?: number;
-      lastModifiedLedgerSeq?: number;
-    }>;
-  };
+  let response: Awaited<ReturnType<RpcClientLike["getLedgerEntries"]>>;
 
   try {
-    if (options.rpc) {
-      response = await options.rpc.getLedgerEntries(...keys);
-    } else {
-      const server = new rpc.Server(rpcUrl!, { timeout: 10000, allowHttp: true });
-      response = await server.getLedgerEntries(...keys);
-    }
+    response = await rpcClient.getLedgerEntries(...keys);
   } catch (err) {
     return {
       id: "R8",
@@ -222,10 +233,15 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
     };
   }
 
+  const minTtlLedgers = options.minTtlLedgers ?? DEFAULT_MIN_TTL_LEDGERS;
+  const shouldVerifyWasmCode = options.verifyWasmCode ?? !options.rpc;
+
   const notFoundIds: string[] = [];
   const archivedIds: string[] = [];
+  const lowTtlIds: string[] = [];
   const verifiedIds: string[] = [];
   const evidence: string[] = [];
+  const wasmHashByContract = new Map<string, { hex: string; bytes: Uint8Array }>();
 
   for (const id of validIds) {
     const targetKeyXdr = keyMap.get(id)!.toXdr("base64");
@@ -245,15 +261,16 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
     } else {
       let evidenceStr = "exists";
       try {
-        const contractDataEntry = entry.val.value as xdr.ContractDataEntry;
+        const contractDataEntry = entry.val.value as XdrTypes.ContractDataEntry;
         const scv = contractDataEntry.val;
         if (scv.type === "scvContractInstance") {
-          const instance = scv.value as xdr.ScContractInstance;
+          const instance = scv.value as XdrTypes.ScContractInstance;
           const exec = instance.executable;
           if (exec.type === "contractExecutableWasm") {
             const hashBytes = exec.wasmHash.value;
             const hex = Buffer.from(hashBytes).toString("hex");
             evidenceStr = `Wasm hash ${hex}`;
+            wasmHashByContract.set(id, { hex, bytes: hashBytes });
           } else if (exec.type === "contractExecutableStellarAsset") {
             evidenceStr = "Stellar Asset Contract";
           } else if (exec.type === "contractExecutableExternalRef") {
@@ -263,8 +280,69 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       } catch {
         evidenceStr = "Contract instance verified";
       }
+
+      if (entry.liveUntilLedgerSeq !== undefined) {
+        const remaining = entry.liveUntilLedgerSeq - response.latestLedger;
+        if (remaining < minTtlLedgers) {
+          lowTtlIds.push(id);
+          evidence.push(
+            `${id}: ${evidenceStr} (TTL expiring soon: ${remaining} ledgers remaining, threshold ${minTtlLedgers})`,
+          );
+          continue;
+        }
+        evidenceStr = `${evidenceStr} (TTL: ${remaining} ledgers)`;
+      }
+
       verifiedIds.push(id);
       evidence.push(`${id}: ${evidenceStr}`);
+    }
+  }
+
+  // Optionally verify backing LedgerKey.contractCode entries for live Wasm contracts
+  const missingWasmIds: string[] = [];
+  if (shouldVerifyWasmCode && wasmHashByContract.size > 0) {
+    const uniqueHashes = new Map<string, { bytes: Uint8Array; key: XdrTypes.LedgerKey }>();
+    for (const { hex, bytes } of wasmHashByContract.values()) {
+      if (!uniqueHashes.has(hex)) {
+        const key = xdr.LedgerKey.contractCode(
+          new xdr.LedgerKeyContractCode({ hash: bytes }),
+        );
+        uniqueHashes.set(hex, { bytes, key });
+      }
+    }
+
+    try {
+      const codeResponse = await rpcClient.getLedgerEntries(
+        ...Array.from(uniqueHashes.values()).map((u) => u.key),
+      );
+      for (const [contractId, { hex }] of wasmHashByContract.entries()) {
+        const keyXdr = uniqueHashes.get(hex)!.key.toXdr("base64");
+        const codeEntry = codeResponse.entries?.find((e) => e.key.toXdr("base64") === keyXdr);
+        if (!codeEntry) {
+          missingWasmIds.push(contractId);
+          evidence.push(`${contractId}: backing Wasm code ${hex} not found on ${network}`);
+        } else if (
+          codeEntry.liveUntilLedgerSeq !== undefined &&
+          (codeEntry.liveUntilLedgerSeq < codeResponse.latestLedger || codeEntry.liveUntilLedgerSeq === 0)
+        ) {
+          archivedIds.push(contractId);
+          evidence.push(
+            `${contractId}: backing Wasm code ${hex} archived (liveUntilLedgerSeq: ${codeEntry.liveUntilLedgerSeq} < latestLedger: ${codeResponse.latestLedger})`,
+          );
+        } else {
+          try {
+            const codeData = codeEntry.val.value as XdrTypes.ContractCodeEntry;
+            const sizeBytes = codeData.code?.length;
+            if (typeof sizeBytes === "number") {
+              evidence.push(`${contractId}: Wasm code verified (${sizeBytes} bytes)`);
+            }
+          } catch {
+            // ignore optional size extraction failure
+          }
+        }
+      }
+    } catch {
+      // Do not fail instance verification if optional Wasm code lookup errors
     }
   }
 
@@ -292,7 +370,29 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       status: "warn",
       message: `${archivedIds.length} contract ID(s) archived on ${network}.`,
       evidence,
-      fix: "Restore archived contract instances with a restore transaction or bump contract TTL.",
+      fix: "Restore archived contract instances or Wasm code with a restore transaction or bump contract TTL.",
+    };
+  }
+
+  if (missingWasmIds.length > 0) {
+    return {
+      id: "R8",
+      title: "On-Chain Contract Verification",
+      status: "warn",
+      message: `${missingWasmIds.length} contract(s) missing live backing Wasm code entry on ${network}.`,
+      evidence,
+      fix: "Restore or re-upload the contract Wasm bytecode on the target Stellar network.",
+    };
+  }
+
+  if (lowTtlIds.length > 0) {
+    return {
+      id: "R8",
+      title: "On-Chain Contract Verification",
+      status: "warn",
+      message: `${lowTtlIds.length} contract ID(s) have critically low TTL (< ${minTtlLedgers} ledgers) on ${network}.`,
+      evidence,
+      fix: "Extend contract instance TTL via 'stellar contract extend' or env.storage().instance().extend_ttl(...) before archival.",
     };
   }
 
