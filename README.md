@@ -6,7 +6,7 @@ WaveForge is a TypeScript library and CLI tool that helps Soroban repository mai
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![node version](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
 
-**Current release**: `v0.2.0` · **Network**: Stellar testnet and mainnet (read-only) · **Status**: Published on npm
+**Current release**: `v0.3.0` · **Network**: Stellar testnet and mainnet (read-only) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **End-to-End Demo**: [examples/soroban-demo/](examples/soroban-demo/README.md)
 
 ---
 
@@ -118,11 +118,11 @@ Every check has an id, a title, a one-line message, and a fix. Network checks re
 | **`R5`** | **Issue Templates**: Structured YAML forms in `.github/ISSUE_TEMPLATE` and `config.yml` with `blank_issues_enabled: false`. | Guides contributors to file structured issues with actionable reproduction steps, expected behavior, and scope boundaries. |
 | **`R6`** | **CI Workflow Automation**: Automated GitHub Actions workflow triggered on `pull_request` with an automated test step. | Verifies contributor PRs automatically run test suites, catching regressions before maintainer review. |
 | **`R7`** | **Soroban Contracts and CI**: Detects `soroban-sdk` crates; verifies CI runs `cargo test`, `clippy`, and `stellar contract build`, and verifies contract tests exist. | Maintains high smart contract code quality, type safety, and verifiable compilation in CI pipelines. |
-| **`R8`** | **On-Chain Contract Verification**: Verifies contract IDs documented in README exist on-chain via Stellar RPC (offline-safe: returns `skipped` when offline). | Validates that contract addresses documented for contributors are live on-chain, preventing stale or phantom IDs. |
+| **`R8`** | **On-Chain Contract Verification**: Discovers contract IDs in `README.md`, `docs/*.md`, `deployments.json`, and `stellar.toml`; verifies live instances, backing `contractCode` Wasm entries, and remaining TTL buffer via Stellar RPC (offline-safe: returns `skipped` when offline). | Validates that documented contract addresses and their backing Wasm code are live on-chain and not about to archive. |
 | **`R9`** | **Wasm Compilation Target**: Scans docs and scripts for deprecated `wasm32-unknown-unknown` target. | Prevents broken builds and compilation mismatches by ensuring projects target current Stellar CLI standards (`wasm32v1-none`). |
 | **`R10`** | **Secret Key and Environment Safety**: Scans tracked files for Stellar secret seeds (`S...`) and committed `.env` files (except `.env.example`). | Protects repositories from leaked cryptographic credentials, compromised test accounts, and accidental secret commits. |
-| **`R11`** | **Contract Storage TTL Extension**: Scans Soroban Rust sources for `extend_ttl`, `extend_ttl_instance`, and `extend_instance_ttl` calls. | Ensures deployed Soroban contracts actively manage storage lifetimes to avoid state archival under Protocol 20+. |
-| **`R12`** | **Contract State Authorization**: Statically analyzes state-mutating `pub fn` contract functions for `require_auth` / `require_auth_for_args`. | Catches missing caller authorization checks in public contract entrypoints before deployment. |
+| **`R11`** | **Contract Storage TTL Extension**: Scans non-test Soroban Rust sources (ignoring comments, `test.rs`, and `#[cfg(test)]`) for `extend_ttl` calls and reports covered storage tiers (`instance`, `persistent`, `temporary`). | Ensures deployed Soroban contracts actively manage storage lifetimes to avoid state archival under Protocol 20+. |
+| **`R12`** | **Contract State Authorization**: Uses a comment- and string-aware Rust scanner scoped to `#[contractimpl]` blocks to check state-mutating `pub fn` entrypoints (excluding `__constructor`) for `require_auth` / `require_auth_for_args`. | Catches missing caller authorization checks in public contract entrypoints before deployment. |
 | **`R13`** | **Automated Deployment Scripts**: Detects `scripts/deploy.*`, `package.json` deploy scripts, and `Makefile` `deploy:` targets. | Provides contributors with reproducible testnet deployment workflows out of the box. |
 
 ---
@@ -187,9 +187,12 @@ console.log(`Issue Score: ${issueReport.score}% (Status: ${score(issueReport.res
 
 ---
 
-## Limitations
+## Known Limitations
 
-WaveForge provides automated heuristics to assist maintainers and contributors in preparing repositories and issues. Passing WaveForge checks does not guarantee acceptance, funding, or rewards; official evaluation and approval decisions remain solely with Stellar Wave organizers.
+- **Heuristics, not formal verification**: WaveForge provides automated checks to help maintainers prepare repositories and issues. Passing WaveForge checks does not guarantee smart contract security or acceptance into Stellar Wave; official evaluation remains solely with Stellar Wave organizers.
+- **Intra-procedural Rust analysis (`R11`, `R12`)**: `R12` uses a lightweight comment/string-aware Rust scanner rather than a full Rust AST/HIR compiler frontend. If a `#[contractimpl]` method delegates `require_auth()` to a separate helper function or macro, `R12` may emit a false warning; conversely, `R11` verifies presence of `extend_ttl` calls but does not prove every storage key is bumped on every code path.
+- **Mainnet RPC endpoint**: Stellar mainnet has no default unauthenticated public Soroban RPC URL, so `--network=mainnet` requires an explicit `--rpc-url=<url>` (otherwise `R8` returns `skipped`).
+- **Scope boundary**: GitHub Action bundling, PR/issue comments, and job summaries are owned by [waveforge-action](https://github.com/Soroban-Clear-Sign-Kit/waveforge-action), not this package.
 
 ---
 

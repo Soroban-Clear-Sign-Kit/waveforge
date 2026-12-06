@@ -22,3 +22,8 @@
 | 2026-10-18 | Pre-release isolated installation verification | Verified tarball installation and CLI/API execution in isolated external temp directory prior to release tagging |
 | 2026-10-18 | Seed issues catalog and complexity distribution | Authored 9 seed issues from real repo gaps with 3 Trivial (100), 4 Medium (150), and 2 High (200), all scoring 100% on issue lint |
 | 2026-10-19 | CLI integration test timeout extension | Increased test timeout to 60s for multi-subprocess CLI init-action test to ensure stability under v8 coverage collection on Windows |
+| 2026-12-05 | Lazy-load @stellar/stellar-sdk in R8 and R10 | Eliminates multi-second SDK import overhead on non-RPC CLI commands and speeds up CLI tests |
+| 2026-12-05 | Remove unused zod runtime dependency | zod was listed in package.json but never imported in src/ |
+| 2026-12-05 | R7 and findRustFiles skip examples/ directory when recursing | Standalone demo repos under examples/ (like examples/soroban-demo) should only be checked when targeted directly |
+| 2026-12-05 | R8 verifyWasmCode defaults to true on live RPC, false on injected mock | Preserves backwards compatibility with mock RPC tests while verifying backing LedgerKey.contractCode entries on real networks |
+| 2026-12-05 | Use process.exitCode instead of process.exit in CLI | Prevents libuv UV_HANDLE_CLOSING assertion crash on Windows after live RPC requests |
