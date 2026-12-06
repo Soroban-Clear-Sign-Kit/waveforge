@@ -3,21 +3,18 @@ import type { CheckResult } from "../report.js";
 import { findRustFiles, readTextFile } from "../util/fs.js";
 import type { CheckOptions } from "./index.js";
 import { r7Check } from "./r7.js";
+import { isRustTestFile, stripRustCommentsAndStrings } from "./rust-scan.js";
 
-const PUB_FN_REGEX = /\bpub\s+(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*\(/;
+const PUB_FN_REGEX = /\bpub\s+(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*(?:<[^>]*>)?\s*\(/;
+const CONTRACTIMPL_REGEX = /#\[\s*contractimpl\b[^\]]*\]/;
 const STORAGE_ACCESS_REGEX = /\.storage\s*\(\s*\)/;
 const MUTATION_CALL_REGEX = /\.(?:set|remove|update)\s*\(|update_current_contract_wasm\s*\(/;
 const AUTH_CALL_REGEX = /\.require_auth(?:_for_args)?\s*\(/;
 
-interface MutatingFn {
+export interface MutatingFn {
   name: string;
   line: number;
   hasAuth: boolean;
-}
-
-function isTestFile(relPath: string): boolean {
-  const base = path.basename(relPath);
-  return base === "test.rs" || base === "tests.rs" || relPath.includes("/tests/");
 }
 
 function countBraces(line: string): { open: number; close: number } {
@@ -30,16 +27,26 @@ function countBraces(line: string): { open: number; close: number } {
   return { open, close };
 }
 
-function analyzeRustSource(content: string): MutatingFn[] {
-  const lines = content.split(/\r?\n/);
+function scanFnSlice(lines: string[], startIdx: number, endIdx: number): MutatingFn[] {
   const findings: MutatingFn[] = [];
 
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = startIdx; i <= endIdx; i++) {
     const trimmed = lines[i]!.trim();
     if (trimmed.startsWith("#[cfg(test)]")) {
-      break;
+      // Skip the #[cfg(test)] block
+      let depth = 0;
+      let entered = false;
+      for (let j = i; j <= endIdx; j++) {
+        const { open, close } = countBraces(lines[j]!);
+        if (open > 0) entered = true;
+        depth += open - close;
+        if (entered && depth <= 0) {
+          i = j;
+          break;
+        }
+      }
+      continue;
     }
-    if (trimmed.startsWith("//")) continue;
 
     const match = PUB_FN_REGEX.exec(trimmed);
     if (!match) continue;
@@ -50,7 +57,7 @@ function analyzeRustSource(content: string): MutatingFn[] {
     let depth = 0;
     let enteredBody = false;
 
-    for (let j = i; j < lines.length; j++) {
+    for (let j = i; j <= endIdx; j++) {
       const current = lines[j]!;
       bodyLines.push(current);
       const { open, close } = countBraces(current);
@@ -67,6 +74,11 @@ function analyzeRustSource(content: string): MutatingFn[] {
       }
     }
 
+    // Protocol 22 Soroban `__constructor` runs atomically at deployment time
+    if (fnName === "__constructor") {
+      continue;
+    }
+
     const body = bodyLines.join("\n");
     const mutatesStorage =
       (STORAGE_ACCESS_REGEX.test(body) && MUTATION_CALL_REGEX.test(body)) ||
@@ -78,6 +90,53 @@ function analyzeRustSource(content: string): MutatingFn[] {
         line: startLine,
         hasAuth: AUTH_CALL_REGEX.test(body),
       });
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Analyzes Rust contract source for state-mutating public entrypoints.
+ * Strips comments and string/raw-string literals first so braces or
+ * commented-out `require_auth()` calls cannot skew results.
+ * When `#[contractimpl]` attributes exist in the file, scopes analysis
+ * to those contract implementation blocks to avoid flagging non-entrypoint helpers.
+ */
+export function analyzeRustSource(content: string): MutatingFn[] {
+  const stripped = stripRustCommentsAndStrings(content);
+  const lines = stripped.split(/\r?\n/);
+
+  const hasContractImpl = lines.some((l) => CONTRACTIMPL_REGEX.test(l));
+  if (!hasContractImpl) {
+    return scanFnSlice(lines, 0, lines.length - 1);
+  }
+
+  const findings: MutatingFn[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!CONTRACTIMPL_REGEX.test(lines[i]!)) continue;
+
+    let depth = 0;
+    let enteredImpl = false;
+    let bodyStart = i + 1;
+    let bodyEnd = lines.length - 1;
+
+    for (let j = i + 1; j < lines.length; j++) {
+      const { open, close } = countBraces(lines[j]!);
+      if (!enteredImpl && open > 0) {
+        enteredImpl = true;
+        bodyStart = j + 1;
+      }
+      depth += open - close;
+      if (enteredImpl && depth <= 0) {
+        bodyEnd = j;
+        i = j;
+        break;
+      }
+    }
+
+    if (enteredImpl && bodyStart <= bodyEnd) {
+      findings.push(...scanFnSlice(lines, bodyStart, bodyEnd));
     }
   }
 
@@ -111,7 +170,7 @@ export async function r12Check(root: string, options: CheckOptions = {}): Promis
 
   for (const filePath of rustFiles) {
     const relPath = path.relative(root, filePath).replace(/\\/g, "/");
-    if (isTestFile(relPath)) continue;
+    if (isRustTestFile(relPath)) continue;
 
     const content = await readTextFile(filePath);
     if (!content) continue;
@@ -152,4 +211,3 @@ export async function r12Check(root: string, options: CheckOptions = {}): Promis
 
 r12Check.id = "R12";
 r12Check.title = "Contract State Authorization";
-

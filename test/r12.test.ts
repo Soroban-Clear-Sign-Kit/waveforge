@@ -79,6 +79,55 @@ describe("R12 - Contract State Authorization", () => {
     });
   });
 
+  it("handles braces in strings/comments, ignores commented require_auth, and scopes to #[contractimpl]", async () => {
+    await withTempRepo(async (dir) => {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "Cargo.toml"),
+        '[package]\nname = "vault"\nversion = "0.1.0"\n\n[dependencies]\nsoroban-sdk = "22.0.0"\n',
+      );
+      fs.writeFileSync(
+        path.join(dir, "src", "lib.rs"),
+        [
+          "use soroban_sdk::{contract, contractimpl, Address, Env};",
+          "",
+          "#[contract]",
+          "pub struct Vault;",
+          "",
+          "// Internal helper outside #[contractimpl] should not be flagged",
+          "pub fn internal_write(env: &Env, k: &u32, v: &u32) {",
+          "    env.storage().instance().set(k, v);",
+          "}",
+          "",
+          "#[contractimpl]",
+          "impl Vault {",
+          "    pub fn __constructor(env: Env, admin: Address) {",
+          "        env.storage().instance().set(&0u32, &admin);",
+          "    }",
+          "",
+          "    pub fn safe_with_braces(env: Env, user: Address) {",
+          '        let _msg = "brace } in string { and }";',
+          "        let _ch = '}';",
+          "        /* nested /* comment } */ still comment */",
+          "        user.require_auth();",
+          "        env.storage().persistent().set(&user, &1u32);",
+          "    }",
+          "",
+          "    pub fn commented_auth_only(env: Env, user: Address) {",
+          "        // user.require_auth();",
+          "        env.storage().persistent().set(&user, &2u32);",
+          "    }",
+          "}",
+        ].join("\n"),
+      );
+
+      const result = await r12Check(dir, { sorobanCratesFound: true });
+      expect(result.status).toBe("warn");
+      expect(result.evidence).toHaveLength(1);
+      expect(result.evidence?.[0]).toContain("pub fn commented_auth_only");
+    });
+  });
+
   it("integrates into runRepoChecks and evaluates R12", async () => {
     const report = await runRepoChecks(path.resolve("test/fixtures/repos/soroban-good"), {
       offline: true,
