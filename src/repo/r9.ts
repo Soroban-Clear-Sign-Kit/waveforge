@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { CheckResult } from "../report.js";
-import { fileExists, readTextFile } from "../util/fs.js";
+import { classifyEntry, fileExists, readTextFile } from "../util/fs.js";
 
 const TARGET_STRING = "wasm32-unknown-unknown";
 
@@ -11,11 +11,12 @@ async function collectFilesRecursively(dir: string): Promise<string[]> {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
+      const kind = await classifyEntry(fullPath, entry);
+      if (kind === "dir") {
         if (entry.name !== "target" && entry.name !== "node_modules" && entry.name !== ".git" && entry.name !== "dist") {
           results.push(...(await collectFilesRecursively(fullPath)));
         }
-      } else if (entry.isFile()) {
+      } else if (kind === "file") {
         results.push(fullPath);
       }
     }

@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { CheckResult } from "../report.js";
-import { dirExists, fileExists } from "../util/fs.js";
+import { classifyEntry, dirExists, fileExists } from "../util/fs.js";
 
 const execFileAsync = promisify(execFile);
 const SECRET_SEED_REGEX = /\bS[A-Z2-7]{55}\b/g;
@@ -28,7 +28,8 @@ async function walkDirectory(dir: string): Promise<string[]> {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
+      const kind = await classifyEntry(fullPath, entry);
+      if (kind === "dir") {
         if (
           entry.name !== "node_modules" &&
           entry.name !== "target" &&
@@ -37,7 +38,7 @@ async function walkDirectory(dir: string): Promise<string[]> {
         ) {
           results.push(...(await walkDirectory(fullPath)));
         }
-      } else if (entry.isFile()) {
+      } else if (kind === "file") {
         results.push(fullPath);
       }
     }

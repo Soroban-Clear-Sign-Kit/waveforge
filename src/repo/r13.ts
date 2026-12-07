@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { CheckResult } from "../report.js";
-import { dirExists, fileExists, readTextFile } from "../util/fs.js";
+import { classifyEntry, dirExists, fileExists, readTextFile } from "../util/fs.js";
 import type { CheckOptions } from "./index.js";
 import { r7Check } from "./r7.js";
 
@@ -18,7 +18,8 @@ async function findDeployScriptsInDir(root: string): Promise<string[]> {
   try {
     const entries = await fs.readdir(scriptsDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.isFile() && DEPLOY_SCRIPT_NAME_REGEX.test(entry.name)) {
+      const kind = await classifyEntry(path.join(scriptsDir, entry.name), entry);
+      if (kind === "file" && DEPLOY_SCRIPT_NAME_REGEX.test(entry.name)) {
         evidence.push(`scripts/${entry.name}`);
       }
     }

@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 
 export async function fileExists(filePath: string): Promise<boolean> {
@@ -27,6 +27,27 @@ export async function readTextFile(filePath: string): Promise<string | null> {
   }
 }
 
+/**
+ * Classifies a directory entry reliably across POSIX symlinks and Windows
+ * OneDrive/cloud reparse points where Dirent.isFile() and Dirent.isDirectory()
+ * can both return false.
+ */
+export async function classifyEntry(
+  fullPath: string,
+  entry: Dirent,
+): Promise<"dir" | "file" | "other"> {
+  if (entry.isDirectory()) return "dir";
+  if (entry.isFile()) return "file";
+  try {
+    const stat = await fs.stat(fullPath);
+    if (stat.isDirectory()) return "dir";
+    if (stat.isFile()) return "file";
+  } catch {
+    // ignore broken symlinks or inaccessible entries
+  }
+  return "other";
+}
+
 export async function findFiles(
   dir: string,
   pattern: RegExp,
@@ -37,11 +58,12 @@ export async function findFiles(
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
+      const kind = await classifyEntry(fullPath, entry);
+      if (kind === "dir") {
         if (!ignoredDirs.has(entry.name)) {
           results.push(...(await findFiles(fullPath, pattern, ignoredDirs)));
         }
-      } else if (entry.isFile() && pattern.test(entry.name)) {
+      } else if (kind === "file" && pattern.test(entry.name)) {
         results.push(fullPath);
       }
     }
