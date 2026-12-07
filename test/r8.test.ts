@@ -513,6 +513,64 @@ describe("R8 - On-chain contract ID check", () => {
     }
   });
 
+  it("supports futurenet network preset with mock RPC (#25)", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-futurenet-"));
+    try {
+      const contractId = makeContractId(85);
+      await fs.writeFile(path.join(tmpDir, "README.md"), `Contract: ${contractId}\n`);
+
+      const entry = makeContractInstanceEntry(
+        contractId,
+        xdr.ContractExecutable.contractExecutableStellarAsset(),
+      );
+      const fakeRpc: RpcClientLike = {
+        async getLedgerEntries() {
+          return {
+            latestLedger: 10000,
+            entries: [{ key: entry.key, val: entry.val, liveUntilLedgerSeq: 50000 }],
+          };
+        },
+      };
+
+      const res = await r8Check(tmpDir, { network: "futurenet", rpc: fakeRpc });
+      expect(res.status).toBe("pass");
+      expect(res.message).toContain("verified on futurenet");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("validates SEP-1 stellar.toml syntax and NETWORK_PASSPHRASE consistency (#22)", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r8-toml-"));
+    try {
+      // 1. Mismatched passphrase (mainnet passphrase when targeting testnet)
+      await fs.writeFile(
+        path.join(tmpDir, "stellar.toml"),
+        'NETWORK_PASSPHRASE="Public Global Stellar Network ; September 2015"\n',
+      );
+      const mismatchRes = await r8Check(tmpDir, { network: "testnet", sorobanCratesFound: false });
+      expect(mismatchRes.status).toBe("warn");
+      expect(mismatchRes.message).toContain("stellar.toml");
+      expect(mismatchRes.evidence?.[0]).toContain("NETWORK_PASSPHRASE");
+
+      // 2. Invalid TOML syntax
+      await fs.writeFile(path.join(tmpDir, "stellar.toml"), "NETWORK_PASSPHRASE = [unclosed\n");
+      const syntaxRes = await r8Check(tmpDir, { network: "testnet", sorobanCratesFound: false });
+      expect(syntaxRes.status).toBe("warn");
+      expect(syntaxRes.evidence?.[0]).toContain("invalid TOML syntax");
+
+      // 3. Matching passphrase passes cleanly (skipped when no contract IDs)
+      await fs.writeFile(
+        path.join(tmpDir, "stellar.toml"),
+        'NETWORK_PASSPHRASE="Test SDF Network ; September 2015"\n',
+      );
+      const okRes = await r8Check(tmpDir, { network: "testnet", sorobanCratesFound: false });
+      expect(okRes.status).toBe("skipped");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   // Integration test skipped unless RUN_INTEGRATION=1
   // Defaults to the deterministic Stellar Testnet native XLM Stellar Asset Contract when TESTNET_CONTRACT_ID is unset.
   it.skipIf(!process.env.RUN_INTEGRATION)(

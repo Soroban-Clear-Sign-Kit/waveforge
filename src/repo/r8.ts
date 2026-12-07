@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { parse as parseToml } from "smol-toml";
 import type { xdr as XdrTypes } from "@stellar/stellar-sdk";
 import type { CheckResult } from "../report.js";
 import { dirExists, fileExists, readTextFile } from "../util/fs.js";
@@ -7,6 +8,52 @@ import { r7Check } from "./r7.js";
 
 /** Default minimum remaining TTL ledgers (~7 hours at ~5s/ledger) before warning about upcoming archival. */
 export const DEFAULT_MIN_TTL_LEDGERS = 5000;
+
+const NETWORK_RPC_DEFAULTS: Record<string, string> = {
+  testnet: "https://soroban-testnet.stellar.org",
+  futurenet: "https://rpc-futurenet.stellar.org",
+};
+
+const NETWORK_PASSPHRASES: Record<string, string> = {
+  testnet: "Test SDF Network ; September 2015",
+  mainnet: "Public Global Stellar Network ; September 2015",
+  futurenet: "Test SDF Future Network ; October 2022",
+};
+
+const STELLAR_TOML_PATHS = [
+  "stellar.toml",
+  path.join(".well-known", "stellar.toml"),
+  path.join("public", ".well-known", "stellar.toml"),
+];
+
+async function validateStellarTomlFiles(root: string, network: string): Promise<string[]> {
+  const warnings: string[] = [];
+  const expectedPassphrase = NETWORK_PASSPHRASES[network];
+
+  for (const rel of STELLAR_TOML_PATHS) {
+    const fullPath = path.join(root, rel);
+    if (!(await fileExists(fullPath))) continue;
+    const content = await readTextFile(fullPath);
+    if (content === null) continue;
+    const normRel = rel.replace(/\\/g, "/");
+
+    try {
+      const parsed = parseToml(content) as Record<string, unknown>;
+      const passphrase = parsed["NETWORK_PASSPHRASE"];
+      if (typeof passphrase === "string" && expectedPassphrase && passphrase.trim() !== expectedPassphrase) {
+        warnings.push(
+          `${normRel}: NETWORK_PASSPHRASE '${passphrase.trim()}' does not match target network '${network}' (expected '${expectedPassphrase}')`,
+        );
+      }
+    } catch (err) {
+      warnings.push(
+        `${normRel}: invalid TOML syntax (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+  }
+
+  return warnings;
+}
 
 export interface RpcClientLike {
   getLedgerEntries(...keys: XdrTypes.LedgerKey[]): Promise<{
@@ -102,10 +149,23 @@ export async function findCandidateContractIds(root: string): Promise<CandidateC
 }
 
 export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise<CheckResult> {
+  const network = options.network ?? "testnet";
+  const stellarTomlWarnings = await validateStellarTomlFiles(root, network);
   const candidates = await findCandidateContractIds(root);
 
   // Handle case with no candidate IDs found before loading @stellar/stellar-sdk
   if (candidates.length === 0) {
+    if (stellarTomlWarnings.length > 0) {
+      return {
+        id: "R8",
+        title: "On-Chain Contract Verification",
+        status: "warn",
+        message: `SEP-1 stellar.toml validation warning (${stellarTomlWarnings.length} issue(s)).`,
+        evidence: stellarTomlWarnings,
+        fix: "Fix TOML syntax and ensure NETWORK_PASSPHRASE in stellar.toml matches the target Stellar network.",
+      };
+    }
+
     let sorobanFound = options.sorobanCratesFound;
     if (sorobanFound === undefined) {
       const r7Result = await r7Check(root);
@@ -171,8 +231,6 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
     };
   }
 
-  const network = options.network ?? "testnet";
-
   // Mainnet requires explicit --rpc-url
   if (network === "mainnet" && !options.rpcUrl && !options.rpc) {
     return {
@@ -185,7 +243,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
     };
   }
 
-  const rpcUrl = options.rpcUrl ?? (network === "testnet" ? "https://soroban-testnet.stellar.org" : undefined);
+  const rpcUrl = options.rpcUrl ?? NETWORK_RPC_DEFAULTS[network];
   if (!rpcUrl && !options.rpc) {
     return {
       id: "R8",
@@ -404,6 +462,18 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       message: `Found ${invalidCandidates.length} invalid contract ID StrKey(s).`,
       evidence,
       fix: "Correct invalid StrKey contract IDs in README.md and docs/*.md.",
+    };
+  }
+
+  if (stellarTomlWarnings.length > 0) {
+    evidence.push(...stellarTomlWarnings);
+    return {
+      id: "R8",
+      title: "On-Chain Contract Verification",
+      status: "warn",
+      message: `SEP-1 stellar.toml validation warning (${stellarTomlWarnings.length} issue(s)).`,
+      evidence,
+      fix: "Fix TOML syntax and ensure NETWORK_PASSPHRASE in stellar.toml matches the target Stellar network.",
     };
   }
 
