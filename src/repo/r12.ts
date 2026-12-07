@@ -6,10 +6,14 @@ import { r7Check } from "./r7.js";
 import { isRustTestFile, stripRustCommentsAndStrings } from "./rust-scan.js";
 
 const PUB_FN_REGEX = /\bpub\s+(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*(?:<[^>]*>)?\s*\(/;
+const ANY_FN_REGEX = /\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*(?:<[^>]*>)?\s*\(/;
 const CONTRACTIMPL_REGEX = /#\[\s*contractimpl\b[^\]]*\]/;
 const STORAGE_ACCESS_REGEX = /\.storage\s*\(\s*\)/;
 const MUTATION_CALL_REGEX = /\.(?:set|remove|update)\s*\(|update_current_contract_wasm\s*\(/;
 const AUTH_CALL_REGEX = /\.require_auth(?:_for_args)?\s*\(/;
+const CALL_IDENT_REGEX = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g;
+
+const MAX_HELPER_DEPTH = 3;
 
 export interface MutatingFn {
   name: string;
@@ -27,13 +31,114 @@ function countBraces(line: string): { open: number; close: number } {
   return { open, close };
 }
 
-function scanFnSlice(lines: string[], startIdx: number, endIdx: number): MutatingFn[] {
+function extractCalledFunctions(body: string, selfName: string): Set<string> {
+  const called = new Set<string>();
+  CALL_IDENT_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CALL_IDENT_REGEX.exec(body)) !== null) {
+    const ident = match[1]!;
+    if (ident !== selfName) {
+      called.add(ident);
+    }
+  }
+  return called;
+}
+
+/**
+ * Indexes all functions in a stripped Rust source file (outside `#[cfg(test)]`)
+ * and resolves which functions invoke `require_auth` / `require_auth_for_args`
+ * directly or transitively up to `MAX_HELPER_DEPTH` hops (cycle-safe).
+ */
+function buildAuthorizedHelperSet(lines: string[]): Set<string> {
+  const fnBodies = new Map<string, string>();
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i]!.trim();
+    if (trimmed.startsWith("#[cfg(test)]")) {
+      let depth = 0;
+      let entered = false;
+      for (let j = i; j < lines.length; j++) {
+        const { open, close } = countBraces(lines[j]!);
+        if (open > 0) entered = true;
+        depth += open - close;
+        if (entered && depth <= 0) {
+          i = j;
+          break;
+        }
+      }
+      continue;
+    }
+
+    const match = ANY_FN_REGEX.exec(trimmed);
+    if (!match) continue;
+
+    const fnName = match[1]!;
+    const bodyLines: string[] = [];
+    let depth = 0;
+    let enteredBody = false;
+
+    for (let j = i; j < lines.length; j++) {
+      const current = lines[j]!;
+      bodyLines.push(current);
+      const { open, close } = countBraces(current);
+      if (open > 0) enteredBody = true;
+      depth += open - close;
+
+      if (enteredBody && depth <= 0) {
+        i = j;
+        break;
+      }
+      if (!enteredBody && current.includes(";")) {
+        i = j;
+        break;
+      }
+    }
+
+    const body = bodyLines.join("\n");
+    const existing = fnBodies.get(fnName);
+    fnBodies.set(fnName, existing ? `${existing}\n${body}` : body);
+  }
+
+  const authorized = new Set<string>();
+  const callGraph = new Map<string, Set<string>>();
+
+  for (const [name, body] of fnBodies.entries()) {
+    if (AUTH_CALL_REGEX.test(body)) {
+      authorized.add(name);
+    }
+    callGraph.set(name, extractCalledFunctions(body, name));
+  }
+
+  // Bounded fixed-point propagation up to MAX_HELPER_DEPTH (cycle-safe)
+  for (let hop = 0; hop < MAX_HELPER_DEPTH; hop++) {
+    let changed = false;
+    for (const [name, callees] of callGraph.entries()) {
+      if (authorized.has(name)) continue;
+      for (const callee of callees) {
+        if (authorized.has(callee)) {
+          authorized.add(name);
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+
+  return authorized;
+}
+
+function scanFnSlice(
+  lines: string[],
+  startIdx: number,
+  endIdx: number,
+  authorizedHelpers: ReadonlySet<string>,
+): MutatingFn[] {
   const findings: MutatingFn[] = [];
 
   for (let i = startIdx; i <= endIdx; i++) {
     const trimmed = lines[i]!.trim();
     if (trimmed.startsWith("#[cfg(test)]")) {
-      // Skip the #[cfg(test)] block
       let depth = 0;
       let entered = false;
       for (let j = i; j <= endIdx; j++) {
@@ -85,10 +190,21 @@ function scanFnSlice(lines: string[], startIdx: number, endIdx: number): Mutatin
       /update_current_contract_wasm\s*\(/.test(body);
 
     if (mutatesStorage) {
+      let hasAuth = AUTH_CALL_REGEX.test(body);
+      if (!hasAuth) {
+        const callees = extractCalledFunctions(body, fnName);
+        for (const callee of callees) {
+          if (authorizedHelpers.has(callee)) {
+            hasAuth = true;
+            break;
+          }
+        }
+      }
+
       findings.push({
         name: fnName,
         line: startLine,
-        hasAuth: AUTH_CALL_REGEX.test(body),
+        hasAuth,
       });
     }
   }
@@ -100,16 +216,17 @@ function scanFnSlice(lines: string[], startIdx: number, endIdx: number): Mutatin
  * Analyzes Rust contract source for state-mutating public entrypoints.
  * Strips comments and string/raw-string literals first so braces or
  * commented-out `require_auth()` calls cannot skew results.
- * When `#[contractimpl]` attributes exist in the file, scopes analysis
- * to those contract implementation blocks to avoid flagging non-entrypoint helpers.
+ * Performs bounded intra-file helper resolution (up to 3 hops, cycle-safe)
+ * and scopes analysis to `#[contractimpl]` blocks when present.
  */
 export function analyzeRustSource(content: string): MutatingFn[] {
   const stripped = stripRustCommentsAndStrings(content);
   const lines = stripped.split(/\r?\n/);
+  const authorizedHelpers = buildAuthorizedHelperSet(lines);
 
   const hasContractImpl = lines.some((l) => CONTRACTIMPL_REGEX.test(l));
   if (!hasContractImpl) {
-    return scanFnSlice(lines, 0, lines.length - 1);
+    return scanFnSlice(lines, 0, lines.length - 1, authorizedHelpers);
   }
 
   const findings: MutatingFn[] = [];
@@ -136,7 +253,7 @@ export function analyzeRustSource(content: string): MutatingFn[] {
     }
 
     if (enteredImpl && bodyStart <= bodyEnd) {
-      findings.push(...scanFnSlice(lines, bodyStart, bodyEnd));
+      findings.push(...scanFnSlice(lines, bodyStart, bodyEnd, authorizedHelpers));
     }
   }
 
@@ -145,7 +262,8 @@ export function analyzeRustSource(content: string): MutatingFn[] {
 
 /**
  * R12: Checks whether state-mutating public functions in Soroban Rust
- * contracts invoke `require_auth()` or `require_auth_for_args()`.
+ * contracts invoke `require_auth()` or `require_auth_for_args()` directly
+ * or via an intra-file authorization helper.
  */
 export async function r12Check(root: string, options: CheckOptions = {}): Promise<CheckResult> {
   let sorobanFound = options.sorobanCratesFound;

@@ -128,6 +128,51 @@ describe("R12 - Contract State Authorization", () => {
     });
   });
 
+  it("resolves intra-file direct, transitive, and cyclic require_auth helpers (#24)", async () => {
+    await withTempRepo(async (dir) => {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "Cargo.toml"),
+        '[package]\nname = "vault"\nversion = "0.1.0"\n\n[dependencies]\nsoroban-sdk = "22.0.0"\n',
+      );
+      fs.writeFileSync(
+        path.join(dir, "src", "lib.rs"),
+        [
+          "fn require_admin(env: &Env) {",
+          "    let admin: Address = env.storage().instance().get(&0u32).unwrap();",
+          "    admin.require_auth();",
+          "}",
+          "fn ensure_governance(env: &Env) {",
+          "    require_admin(env);",
+          "}",
+          "fn cyclic_a(env: &Env) { cyclic_b(env); }",
+          "fn cyclic_b(env: &Env) { cyclic_a(env); }",
+          "",
+          "#[contractimpl]",
+          "impl Vault {",
+          "    pub fn set_fee(env: Env, fee: u32) {",
+          "        require_admin(&env);",
+          "        env.storage().instance().set(&1u32, &fee);",
+          "    }",
+          "    pub fn set_cap(env: Env, cap: u32) {",
+          "        ensure_governance(&env);",
+          "        env.storage().instance().set(&2u32, &cap);",
+          "    }",
+          "    pub fn unsafe_cyclic(env: Env, x: u32) {",
+          "        cyclic_a(&env);",
+          "        env.storage().instance().set(&3u32, &x);",
+          "    }",
+          "}",
+        ].join("\n"),
+      );
+
+      const result = await r12Check(dir, { sorobanCratesFound: true });
+      expect(result.status).toBe("warn");
+      expect(result.evidence).toHaveLength(1);
+      expect(result.evidence?.[0]).toContain("pub fn unsafe_cyclic");
+    });
+  });
+
   it("integrates into runRepoChecks and evaluates R12", async () => {
     const report = await runRepoChecks(path.resolve("test/fixtures/repos/soroban-good"), {
       offline: true,
