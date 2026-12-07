@@ -170,4 +170,17 @@ describe("CLI process exit codes", () => {
     expect(res.status).toBe(0);
     expect(res.stdout).toContain("PASS");
   });
+
+  it("supports --min-ttl-ledgers valid integer and rejects invalid values (#20)", () => {
+    const ok = runCli(["repo", ".", "--offline", "--min-ttl-ledgers=10000"]);
+    expect(ok.status).toBe(0);
+
+    const neg = runCli(["repo", ".", "--offline", "--min-ttl-ledgers=-1"]);
+    expect(neg.status).toBe(2);
+    expect(neg.stderr).toContain("--min-ttl-ledgers");
+
+    const nan = runCli(["repo", ".", "--offline", "--min-ttl-ledgers=abc"]);
+    expect(nan.status).toBe(2);
+    expect(nan.stderr).toContain("--min-ttl-ledgers");
+  });
 });

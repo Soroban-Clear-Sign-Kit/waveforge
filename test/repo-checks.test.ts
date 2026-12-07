@@ -292,6 +292,37 @@ describe("R7 - Soroban check", () => {
       await fs.rm(tmp, { recursive: true, force: true });
     }
   });
+
+  it("warns on soroban-sdk major-version skew across workspace crates (#21)", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-r7-skew-"));
+    try {
+      await fs.mkdir(path.join(tmp, "contracts", "a", "src"), { recursive: true });
+      await fs.mkdir(path.join(tmp, "contracts", "b", "src"), { recursive: true });
+      await fs.writeFile(
+        path.join(tmp, "contracts", "a", "Cargo.toml"),
+        '[package]\nname = "a"\nversion = "0.1.0"\n[dependencies]\nsoroban-sdk = "21.7.0"\n',
+      );
+      await fs.writeFile(path.join(tmp, "contracts", "a", "src", "test.rs"), "#[test] fn ok() {}\n");
+      await fs.writeFile(
+        path.join(tmp, "contracts", "b", "Cargo.toml"),
+        '[package]\nname = "b"\nversion = "0.1.0"\n[dependencies]\nsoroban-sdk = "22.0.0"\n',
+      );
+      const wfDir = path.join(tmp, ".github", "workflows");
+      await fs.mkdir(wfDir, { recursive: true });
+      await fs.writeFile(
+        path.join(wfDir, "ci.yml"),
+        "jobs:\n  t:\n    steps:\n      - run: cargo test\n      - run: cargo clippy\n      - run: stellar contract build\n",
+      );
+
+      const res = await r7Check(tmp);
+      expect(res.status).toBe("warn");
+      expect(res.message).toContain("major-version skew");
+      expect(res.message).toContain("v21");
+      expect(res.message).toContain("v22");
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("R9 - Wasm target check", () => {
@@ -419,6 +450,32 @@ describe("runRepoChecks across fixtures", () => {
     expect(statuses["R4"]).toBe("warn");
     expect(statuses["R5"]).toBe("warn");
     expect(statuses["R6"]).toBe("fail");
+  });
+
+  it("applies .waveforgerc.json skip overrides while never allowing R10 to be skipped (#23)", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-rc-"));
+    try {
+      await fs.writeFile(
+        path.join(tmp, ".waveforgerc.json"),
+        JSON.stringify({ skip: ["R4", "R10", "r13"], minTtlLedgers: 12000 }),
+      );
+      await fs.writeFile(path.join(tmp, ".env"), "SECRET=1\n");
+
+      const report = await runRepoChecks(tmp, { offline: true });
+      const byId = new Map(report.results.map((r) => [r.id, r]));
+      expect(byId.get("R4")?.status).toBe("skipped");
+      expect(byId.get("R4")?.message).toContain(".waveforgerc.json");
+      expect(byId.get("R13")?.status).toBe("skipped");
+      // R10 MUST still run and fail on committed .env despite being in skip list
+      expect(byId.get("R10")?.status).toBe("fail");
+
+      // Malformed JSON should be ignored safely without throwing
+      await fs.writeFile(path.join(tmp, ".waveforgerc.json"), "{ invalid json");
+      const malformedReport = await runRepoChecks(tmp, { offline: true });
+      expect(malformedReport.results).toHaveLength(13);
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
   });
 });
 

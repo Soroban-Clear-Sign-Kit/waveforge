@@ -1,5 +1,7 @@
+import path from "node:path";
 import type { CheckResult, Report } from "../report.js";
 import { score, summarizeResults } from "../report.js";
+import { fileExists, readTextFile } from "../util/fs.js";
 import { r1Check } from "./r1.js";
 import { r2Check } from "./r2.js";
 import { r3Check } from "./r3.js";
@@ -54,11 +56,62 @@ export interface CheckOptions {
 
 export type RepoOptions = CheckOptions;
 
+interface WaveforgeRcConfig {
+  skip?: string[];
+  minTtlLedgers?: number;
+}
+
+async function loadWaveforgeRc(repoPath: string): Promise<WaveforgeRcConfig | null> {
+  const rcPath = path.join(repoPath, ".waveforgerc.json");
+  if (!(await fileExists(rcPath))) return null;
+  const content = await readTextFile(rcPath);
+  if (!content) return null;
+  try {
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const cfg: WaveforgeRcConfig = {};
+    if (Array.isArray(parsed["skip"])) {
+      cfg.skip = parsed["skip"].filter((v): v is string => typeof v === "string");
+    }
+    if (
+      typeof parsed["minTtlLedgers"] === "number" &&
+      Number.isInteger(parsed["minTtlLedgers"]) &&
+      parsed["minTtlLedgers"] >= 0
+    ) {
+      cfg.minTtlLedgers = parsed["minTtlLedgers"];
+    }
+    return cfg;
+  } catch {
+    return null;
+  }
+}
+
 export async function runRepoChecks(repoPath: string, options: CheckOptions = {}): Promise<Report> {
   const results: CheckResult[] = [];
-  const currentOptions = { ...options };
+  const rc = await loadWaveforgeRc(repoPath);
+  const currentOptions: CheckOptions = {
+    ...options,
+    minTtlLedgers: options.minTtlLedgers ?? rc?.minTtlLedgers,
+  };
+
+  // Never allow skipping R10 (secret key safety)
+  const skipSet = new Set(
+    (rc?.skip ?? [])
+      .map((id) => id.trim().toUpperCase())
+      .filter((id) => id.length > 0 && id !== "R10"),
+  );
 
   for (const check of repoChecks) {
+    if (skipSet.has(check.id.toUpperCase())) {
+      results.push({
+        id: check.id,
+        title: check.title ?? check.id,
+        status: "skipped",
+        message: "Skipped via .waveforgerc.json.",
+      });
+      continue;
+    }
+
     const result: CheckResult =
       typeof check === "function" ? await check(repoPath, currentOptions) : await check.run(repoPath, currentOptions);
     results.push(result);

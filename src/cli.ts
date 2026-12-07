@@ -24,27 +24,28 @@ function printHelp(): void {
   console.log(`waveforge - Stellar Wave readiness checker and issue linter
 
 Usage:
-  waveforge repo [path] [--network=<net>] [--rpc-url=<url>] [--offline] [--fix] [--force] [--json] [--markdown] [--sarif] [--format=text|markdown|json|sarif] [--min-score=N]
+  waveforge repo [path] [--network=<net>] [--rpc-url=<url>] [--min-ttl-ledgers=<N>] [--offline] [--fix] [--force] [--json] [--markdown] [--sarif] [--format=text|markdown|json|sarif] [--min-score=N]
   waveforge issue <file|-> [--title=<title>] [--json] [--markdown] [--sarif] [--format=text|markdown|json|sarif] [--min-score=N]
   waveforge init-action [--force] [--ref=<ref>]
   waveforge --help
   waveforge --version
 
 Options:
-  -h, --help        Show this help message
-  -v, --version     Show version number
-  --title=<title>   Issue title override
-  --network=<net>   Target Stellar network: testnet (default) or mainnet
-  --rpc-url=<url>   Explicit Soroban RPC URL (required for mainnet)
-  --offline         Skip network calls and mark network checks as skipped
-  --fix             Scaffold missing community files and issue templates
-  --force           Overwrite existing workflow or scaffolded files
-  --ref=<ref>       Custom GitHub Action ref (default from package.json)
-  --json            Output report as JSON
-  --markdown        Output report as Markdown
-  --sarif           Output report as SARIF v2.1.0
-  --format=<fmt>    Output format: text (default), markdown, json, or sarif
-  --min-score=<N>   Minimum required score (0-100) to pass
+  -h, --help             Show this help message
+  -v, --version          Show version number
+  --title=<title>        Issue title override
+  --network=<net>        Target Stellar network: testnet (default), futurenet, or mainnet
+  --rpc-url=<url>        Explicit Soroban RPC URL (required for mainnet)
+  --min-ttl-ledgers=<N>  Minimum remaining TTL ledgers before R8 warns (default: 5000)
+  --offline              Skip network calls and mark network checks as skipped
+  --fix                  Scaffold missing community files and issue templates
+  --force                Overwrite existing workflow or scaffolded files
+  --ref=<ref>            Custom GitHub Action ref (default from package.json)
+  --json                 Output report as JSON
+  --markdown             Output report as Markdown
+  --sarif                Output report as SARIF v2.1.0
+  --format=<fmt>         Output format: text (default), markdown, json, or sarif
+  --min-score=<N>        Minimum required score (0-100) to pass
 `);
 }
 
@@ -89,6 +90,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         offline: { type: "boolean", default: false },
         network: { type: "string", default: "testnet" },
         "rpc-url": { type: "string" },
+        "min-ttl-ledgers": { type: "string" },
         fix: { type: "boolean", default: false },
         force: { type: "boolean", default: false },
         ref: { type: "string" },
@@ -143,6 +145,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     format = "sarif";
   }
 
+  let minTtlLedgers: number | undefined;
+  if (values["min-ttl-ledgers"] !== undefined) {
+    const parsed = Number(values["min-ttl-ledgers"]);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      console.error("Usage error: --min-ttl-ledgers must be a non-negative integer");
+      return 2;
+    }
+    minTtlLedgers = parsed;
+  }
+
   const offline = Boolean(values.offline);
   const network = typeof values.network === "string" ? values.network : "testnet";
   const rpcUrl = typeof values["rpc-url"] === "string" ? values["rpc-url"] : undefined;
@@ -156,14 +168,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
 
     try {
-      let report = await runRepoChecks(repoPath, { offline, network, rpcUrl });
+      let report = await runRepoChecks(repoPath, { offline, network, rpcUrl, minTtlLedgers });
       if (values.fix) {
         const fixedFiles = await applyRepoFixes(resolvedPath, report.results, {
           force: Boolean(values.force),
         });
         if (fixedFiles.length > 0) {
           console.error(`Scaffolded ${fixedFiles.length} file(s): ${fixedFiles.join(", ")}`);
-          report = await runRepoChecks(repoPath, { offline, network, rpcUrl });
+          report = await runRepoChecks(repoPath, { offline, network, rpcUrl, minTtlLedgers });
         }
       }
       printFormattedReport(report, format);
