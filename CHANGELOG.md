@@ -5,6 +5,19 @@ All notable changes to `waveforge-stellar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-07
+
+### Added
+- **Intra-File Auth Helper Resolution (`R12`, #24)**: `analyzeRustSource` now indexes helper functions in the same Rust file and resolves transitive `require_auth()` / `require_auth_for_args()` calls (up to 3 hops, cycle-safe).
+- **CLI `--min-ttl-ledgers=<N>` Flag (#20)**: Exposed configurable `R8` TTL warning threshold in `waveforge repo` with strict non-negative integer validation.
+- **Stellar `futurenet` Preset (`R8`, #25)**: Added default RPC endpoint `https://rpc-futurenet.stellar.org` when `--network=futurenet` is specified.
+- **Workspace `soroban-sdk` Version-Skew Detection (`R7`, #21)**: `R7` now warns when workspace crates pin mismatched `soroban-sdk` major versions.
+- **SEP-1 `stellar.toml` Validation (`R8`, #22)**: Parses discovered `stellar.toml` files with `smol-toml`, warning on invalid TOML syntax or `NETWORK_PASSPHRASE` mismatches against the target network.
+- **Repository Configuration File (`.waveforgerc.json`, #23)**: Supports optional `minTtlLedgers` and `skip` overrides in repository root while strictly enforcing that `R10` (secret safety) can never be skipped.
+
+### Fixed
+- **Symlink & Windows Cloud/OneDrive File Discovery**: Added `classifyEntry()` fallback to `fs.stat()` in `src/util/fs.ts` and repo walkers (`R7`, `R9`, `R10`, `R11`, `R12`, `R13`) so files with reparse-point attributes where `Dirent.isFile()` returns `false` are never silently skipped.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

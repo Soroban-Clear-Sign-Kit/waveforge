@@ -446,3 +446,23 @@
   - `node dist/cli.js issue docs/seed-issues/<10-15>.md --min-score=100`: all 6 passed (100% score each)
   - `npm pack --dry-run`: passed (`waveforge-stellar-0.3.0.tgz`, 8 files, 117.5 kB)
 - **Open issues**: Publish `waveforge-stellar@0.3.0` to npm, tag/release `v0.3.0` on GitHub, open new issues `10`–`15`, and triage/close stale external PRs `#10`–`#19` on GitHub.
+
+
+## 2026-12-07 - Step 22: v0.4.0 Feature Completion (#20–#25), Dirent Fix, and PR Triage
+- **What was built**:
+  - **#24 (`R12` helper auth resolution)**: Added bounded, cycle-safe intra-file helper call resolution (up to 3 hops) in `src/repo/r12.ts` so `#[contractimpl]` entrypoints delegating `require_auth()` to local helpers pass without false warnings.
+  - **#20 (CLI `--min-ttl-ledgers=<N>`)**: Exposed `--min-ttl-ledgers` in `src/cli.ts` with non-negative integer validation and CLI tests.
+  - **#25 (Stellar `futurenet` preset)**: Added `https://rpc-futurenet.stellar.org` default endpoint in `src/repo/r8.ts` and CLI help/README docs.
+  - **#21 (`R7` workspace `soroban-sdk` version-skew detection)**: Added major-version skew warning across workspace crates in `src/repo/r7.ts`.
+  - **#22 (SEP-1 `stellar.toml` validation)**: Added `smol-toml` syntax and `NETWORK_PASSPHRASE` consistency checks in `src/repo/r8.ts`.
+  - **#23 (`.waveforgerc.json` config overrides)**: Added optional `.waveforgerc.json` support (`minTtlLedgers`, `skip`) in `src/repo/index.ts`, strictly preventing `R10` from ever being skipped.
+  - **Cross-platform file discovery fix**: Added `classifyEntry()` fallback to `fs.stat()` in `src/util/fs.ts` and walkers (`R7`, `R9`, `R10`, `R13`) to prevent Windows OneDrive / symlink reparse-point files from being skipped.
+  - **PR Triage**: Closed all 10 stale/unassigned external PRs (`#10`–`#19`) with clear, polite explanations.
+- **Commands run with results**:
+  - `node .\node_modules\tsup\dist\cli-default.js`: passed
+  - `node .\node_modules\typescript\bin\tsc --noEmit`: passed (0 errors)
+  - `node .\node_modules\eslint\bin\eslint.js .`: passed (0 errors, 0 warnings)
+  - `node .\node_modules\vitest\vitest.mjs run`: passed (15 test files, 161 passed, 1 skipped, 17.93s)
+  - `gh pr close` on `#10`–`#19`: passed (0 open stale PRs remaining)
+  - `npm whoami`: 401 Unauthorized (maintainer must run `npm login && npm publish`)
+- **Open issues**: Maintainer to run `npm login && npm publish` to publish `waveforge-stellar@0.4.0` to npm.
