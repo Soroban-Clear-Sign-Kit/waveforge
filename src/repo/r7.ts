@@ -3,7 +3,7 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import yaml from "yaml";
 import type { CheckResult } from "../report.js";
-import { dirExists, readTextFile } from "../util/fs.js";
+import { classifyEntry, dirExists, readTextFile } from "../util/fs.js";
 
 interface SorobanCrate {
   name: string;
@@ -25,7 +25,9 @@ async function findCargoTomlFiles(dir: string): Promise<string[]> {
   try {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.isDirectory()) {
+      const fullPath = path.join(dir, entry.name);
+      const kind = await classifyEntry(fullPath, entry);
+      if (kind === "dir") {
         if (
           entry.name !== "target" &&
           entry.name !== "node_modules" &&
@@ -34,10 +36,10 @@ async function findCargoTomlFiles(dir: string): Promise<string[]> {
           entry.name !== "fixtures" &&
           entry.name !== "examples"
         ) {
-          results.push(...(await findCargoTomlFiles(path.join(dir, entry.name))));
+          results.push(...(await findCargoTomlFiles(fullPath)));
         }
-      } else if (entry.isFile() && entry.name === "Cargo.toml") {
-        results.push(path.join(dir, entry.name));
+      } else if (kind === "file" && entry.name === "Cargo.toml") {
+        results.push(fullPath);
       }
     }
   } catch {
@@ -84,18 +86,20 @@ async function hasContractTests(crateDir: string): Promise<boolean> {
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isDirectory()) {
+        const fullPath = path.join(dir, entry.name);
+        const kind = await classifyEntry(fullPath, entry);
+        if (kind === "dir") {
           if (entry.name !== "target" && entry.name !== "node_modules" && entry.name !== ".git") {
-            if (await scanDir(path.join(dir, entry.name))) {
+            if (await scanDir(fullPath)) {
               return true;
             }
           }
-        } else if (entry.isFile()) {
+        } else if (kind === "file") {
           if (entry.name === "test.rs" || entry.name === "tests.rs") {
             return true;
           }
           if (entry.name.endsWith(".rs")) {
-            const content = await readTextFile(path.join(dir, entry.name));
+            const content = await readTextFile(fullPath);
             if (content && /#\[cfg\(test\)\]/i.test(content)) {
               return true;
             }
@@ -109,6 +113,11 @@ async function hasContractTests(crateDir: string): Promise<boolean> {
   }
 
   return scanDir(crateDir);
+}
+
+function extractSemverMajor(versionReq: string): string | null {
+  const match = versionReq.trim().match(/^[~^=<>]*\s*(\d+)(?:\.\d+)?/);
+  return match ? match[1]! : null;
 }
 
 export async function r7Check(root: string, _options?: unknown): Promise<CheckResult> {
@@ -278,6 +287,32 @@ export async function r7Check(root: string, _options?: unknown): Promise<CheckRe
       message: "No contract crate has #[cfg(test)] or a test.rs file.",
       evidence,
       fix: "Add unit tests to contract crates using #[cfg(test)] modules or test.rs files.",
+    };
+  }
+
+  // Check for soroban-sdk major-version skew across workspace crates (#21)
+  const majorVersions = new Map<string, string[]>();
+  for (const crate of detectedCrates) {
+    const major = extractSemverMajor(crate.version);
+    if (major) {
+      const list = majorVersions.get(major) ?? [];
+      list.push(`${crate.name}@${crate.version}`);
+      majorVersions.set(major, list);
+    }
+  }
+
+  if (majorVersions.size > 1) {
+    const summary = Array.from(majorVersions.entries())
+      .map(([maj, crates]) => `v${maj} (${crates.join(", ")})`)
+      .join(" vs ");
+    evidence.push(`soroban-sdk major-version skew detected: ${summary}`);
+    return {
+      id: "R7",
+      title: "Soroban Contracts and CI",
+      status: "warn",
+      message: `Detected soroban-sdk major-version skew across workspace crates: ${summary}.`,
+      evidence,
+      fix: "Align all workspace crates to a single soroban-sdk major version (prefer workspace.dependencies).",
     };
   }
 
