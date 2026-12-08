@@ -274,3 +274,12 @@ interface IssueOptions {
   filePath?: string;
 }
 ```
+
+---
+
+## CLI Exit Code Behavior
+
+When invoking the `waveforge` CLI (`src/cli.ts`), exit codes map deterministically to report outcomes:
+- `0`: Zero `fail` results and `report.score >= minScore` (when `--min-score` is specified); `skipped` network checks (such as offline `R8`) do not cause non-zero exits.
+- `1`: One or more `fail` results, `report.score < minScore`, or `init-action` target workflow already exists without `--force`.
+- `2`: CLI argument/usage validation errors (unknown command, missing path, invalid `--min-score` or `--min-ttl-ledgers`) or filesystem/stdin I/O errors.

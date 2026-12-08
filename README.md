@@ -182,9 +182,53 @@ console.log(`Issue Score: ${issueReport.score}% (Status: ${score(issueReport.res
 
 ## Exit Codes
 
-- **`0`**: Success — all checks passed, or readiness score meets `--min-score` with zero failures.
-- **`1`**: Check Failure — one or more checks failed, or report score is below `--min-score`.
-- **`2`**: Usage or I/O Error — missing command, invalid CLI options, or file/directory not found.
+- **`0`**: Success — all checks passed (or only emitted `warn`/`skipped`), and readiness score meets `--min-score` with zero `fail` results.
+- **`1`**: Check Failure — one or more checks returned `fail`, report score is below `--min-score`, or `waveforge init-action` refused to overwrite an existing workflow without `--force`.
+- **`2`**: Usage or I/O Error — missing or unknown command, invalid CLI options (`--min-score`, `--min-ttl-ledgers`), unreadable/missing target path, or stdin read failure.
+
+### Inspecting Exit Codes in Shell & CI Scripts
+
+Use `$?` in Bash/POSIX shells to distinguish passing runs, readiness failures, and usage/I/O errors:
+
+```bash
+# Exit 0: repository passes all checks (warnings allowed unless --min-score is violated)
+waveforge repo . --offline
+echo $?
+# 0
+
+# Exit 1: score below threshold or at least one failing check
+waveforge repo . --offline --min-score=100
+echo $?
+# 1
+
+# Exit 2: invalid option value, missing argument, or non-existent target path
+waveforge repo ./does-not-exist
+echo $?
+# 2
+```
+
+In CI jobs or pre-commit hooks, handle all three codes explicitly:
+
+```bash
+#!/usr/bin/env bash
+waveforge repo . --offline --min-score=85
+status=$?
+
+case "$status" in
+  0) echo "WaveForge readiness checks passed." ;;
+  1) echo "WaveForge readiness check failed (fix reported issues)." >&2; exit 1 ;;
+  2) echo "WaveForge invocation or I/O error (check CLI flags and path)." >&2; exit 2 ;;
+esac
+```
+
+### Exit Code Edge Cases
+
+- **Missing arguments or unknown commands (`2`)**: Running `waveforge` with no subcommand, an unknown subcommand, or `waveforge issue` without a file path or `-` prints a `Usage error:` message to `stderr` and exits with `2`.
+- **Invalid numeric thresholds (`2`)**: Passing a non-numeric `--min-score` (e.g. `--min-score=abc`) or a negative/non-integer `--min-ttl-ledgers` (e.g. `--min-ttl-ledgers=-5` or `1.5`) exits with `2`.
+- **Missing or unreadable paths (`2`)**: Pointing `waveforge repo` at a non-existent directory or `waveforge issue` at a missing/unreadable file prints an `I/O error:` to `stderr` and exits with `2`.
+- **Offline mode and unreachable RPC (`0` if no other failures)**: When `--offline` is set, when `--network=mainnet` is used without `--rpc-url`, or when the Soroban RPC endpoint times out/fails, `R8` returns `status: "skipped"` instead of `fail`. Skipped checks are excluded from the score denominator and never trigger exit code `1` on their own (see [docs/API.md](docs/API.md#offline-guarantee)).
+- **Warnings without failures (`0` vs `1`)**: Checks with `status: "warn"` contribute `0.5` points to the readiness score and exit `0` by default, but exit `1` if the resulting score falls below `--min-score`.
+- **`init-action` without `--force` (`1`)**: If `.github/workflows/waveforge.yml` already exists and `--force` is not provided, `waveforge init-action` prints an error and exits with `1`.
 
 ---
 
