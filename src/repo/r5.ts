@@ -26,7 +26,7 @@ export async function r5Check(root: string, _options?: unknown): Promise<CheckRe
       title: "Issue Templates Configuration",
       status: "warn",
       message: "Could not read .github/ISSUE_TEMPLATE directory.",
-      fix: "Ensure .github/ISSUE_TEMPLATE is readable.",
+      fix: "Update permissions so .github/ISSUE_TEMPLATE/ is readable.",
     };
   }
 
@@ -81,7 +81,7 @@ export async function r5Check(root: string, _options?: unknown): Promise<CheckRe
       title: "Issue Templates Configuration",
       status: "warn",
       message: `Issue templates configuration warning: ${warnings.join("; ")}.`,
-      fix: "Add at least one issue form (.yml) in .github/ISSUE_TEMPLATE and set blank_issues_enabled: false in config.yml.",
+      fix: "Add at least one YAML issue form in .github/ISSUE_TEMPLATE/ and set blank_issues_enabled: false in config.yml.",
     };
   }
 

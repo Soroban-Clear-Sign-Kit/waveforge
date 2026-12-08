@@ -250,7 +250,7 @@ export async function r7Check(root: string, _options?: unknown): Promise<CheckRe
       status: "fail",
       message: "No CI workflow runs 'cargo test'.",
       evidence,
-      fix: "Add a GitHub Actions workflow step in .github/workflows/ running 'cargo test'.",
+      fix: "Add a CI workflow step in .github/workflows/ that runs 'cargo test'.",
     };
   }
 
@@ -262,7 +262,7 @@ export async function r7Check(root: string, _options?: unknown): Promise<CheckRe
       status: "warn",
       message: "No CI workflow runs clippy.",
       evidence,
-      fix: "Add a CI workflow step running 'cargo clippy' in .github/workflows/.",
+      fix: "Add a CI workflow step in .github/workflows/ that runs 'cargo clippy'.",
     };
   }
 
@@ -274,7 +274,7 @@ export async function r7Check(root: string, _options?: unknown): Promise<CheckRe
       status: "warn",
       message: "No CI workflow runs 'stellar contract build'.",
       evidence,
-      fix: "Add a CI workflow step running 'stellar contract build' in .github/workflows/.",
+      fix: "Add a CI workflow step in .github/workflows/ that runs 'stellar contract build'.",
     };
   }
 

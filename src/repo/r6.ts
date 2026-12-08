@@ -51,7 +51,7 @@ export async function r6Check(root: string, _options?: unknown): Promise<CheckRe
       title: "CI Workflow Automation",
       status: "fail",
       message: "No .github/workflows directory found.",
-      fix: "Add a GitHub Actions workflow in .github/workflows/ triggering on pull_request with a test step.",
+      fix: "Add a GitHub Actions workflow in .github/workflows/ that triggers on pull_request and runs automated tests.",
     };
   }
 
@@ -64,7 +64,7 @@ export async function r6Check(root: string, _options?: unknown): Promise<CheckRe
       title: "CI Workflow Automation",
       status: "fail",
       message: "Could not read .github/workflows directory.",
-      fix: "Ensure .github/workflows is readable.",
+      fix: "Update permissions so .github/workflows/ is readable.",
     };
   }
 
@@ -96,7 +96,7 @@ export async function r6Check(root: string, _options?: unknown): Promise<CheckRe
       title: "CI Workflow Automation",
       status: "fail",
       message: "No workflow in .github/workflows/ triggers on pull_request with a test step.",
-      fix: "Add a workflow in .github/workflows/ that triggers on pull_request with a run step containing 'test'.",
+      fix: "Configure a workflow in .github/workflows/ that triggers on pull_request with a test command step.",
     };
   }
 

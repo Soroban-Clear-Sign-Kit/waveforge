@@ -75,7 +75,7 @@ export async function r1Check(root: string, _options?: unknown): Promise<CheckRe
     title: "License Specification",
     status: "warn",
     message: `Unrecognized license in ${foundFile}.`,
-    fix: "Use a standard open-source license such as Apache-2.0, MIT, BSD-2/3, MPL-2.0, GPL-3.0, or LGPL.",
+    fix: "Replace the license file with a standard open-source license (Apache-2.0, MIT, BSD-2/3, MPL-2.0, GPL-3.0, or LGPL).",
   };
 }
 

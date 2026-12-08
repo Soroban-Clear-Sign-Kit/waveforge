@@ -235,6 +235,12 @@ interface CheckResult {
 }
 ```
 
+
+#### Diagnostic Fix Message Convention
+Every non-passing `CheckResult.fix` string across repository checks (`R1`–`R10`) follows a consistent imperative style:
+- Starts with a direct action verb (`Add`, `Configure`, `Create`, `Remove`, `Replace`, `Update`, `Verify`, etc.).
+- Explains the corrective action concisely in a single sentence ending with a period.
+
 ### `Report`
 ```typescript
 interface Report {
