@@ -253,4 +253,33 @@ describe("Issue Linter Fixtures", () => {
     expect(f1?.status).toBe("warn");
     expect(i4?.status).toBe("warn");
   });
+
+  it("wave-example-1.md (real Stellar Wave Soroban feature request with nested lists) passes all rules with 100% score", async () => {
+    const content = readFixture("wave-example-1.md");
+    const report = await lintIssueMarkdown("test/fixtures/issues/wave-example-1.md", content);
+    expect(report.kind).toBe("issue");
+    expect(report.score).toBe(100);
+    expect(report.meta?.["suggestedComplexity"]).toBe("High");
+    expect(report.results.find((r) => r.id === "I1")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "I2")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "I3")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "I6")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "S1")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "S2")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "S3")?.status).toBe("pass");
+    expect(report.results.every((r) => r.status === "pass" || r.status === "skipped")).toBe(true);
+  });
+
+  it("wave-example-2.md (minimal Stellar Wave task with YAML frontmatter) passes all applicable rules with 100% score", async () => {
+    const content = readFixture("wave-example-2.md");
+    const report = await lintIssueMarkdown("test/fixtures/issues/wave-example-2.md", content);
+    expect(report.kind).toBe("issue");
+    expect(report.score).toBe(100);
+    expect(report.meta?.["suggestedComplexity"]).toBe("Trivial");
+    expect(report.results.find((r) => r.id === "I1")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "I3")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "I6")?.status).toBe("pass");
+    expect(report.results.find((r) => r.id === "S1")?.status).toBe("skipped");
+    expect(report.results.every((r) => r.status === "pass" || r.status === "skipped")).toBe(true);
+  });
 });
