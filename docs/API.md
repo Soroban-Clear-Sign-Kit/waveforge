@@ -112,6 +112,14 @@ console.log(`Suggested Complexity: ${report.meta?.suggestedComplexity}`);
 
 ---
 
+
+#### Community Issue Fixtures
+Realistic Stellar Wave community issue fixtures used to validate `runIssueLint` (including nested requirement lists, Soroban authorization/build rules, and YAML frontmatter) live under `test/fixtures/issues/`:
+- `test/fixtures/issues/wave-example-1.md`: Full Soroban contract feature request with nested lists and `High` complexity (`200 points`).
+- `test/fixtures/issues/wave-example-2.md`: Minimal documentation task with YAML frontmatter and `Trivial` complexity (`100 points`).
+
+---
+
 ### 3. `score(results: CheckResult[]): number`
 
 Calculates a readiness score between 0 and 100 from an array of check results.
