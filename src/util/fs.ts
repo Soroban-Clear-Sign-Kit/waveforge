@@ -78,3 +78,17 @@ const RUST_IGNORED_DIRS = new Set(["target", "node_modules", ".git", "dist", "fi
 export async function findRustFiles(dir: string): Promise<string[]> {
   return findFiles(dir, /\.rs$/, RUST_IGNORED_DIRS);
 }
+
+const GO_IGNORED_DIRS = new Set(["vendor", "node_modules", ".git", "dist", "target", "fixtures", "examples"]);
+
+export async function findGoModFiles(dir: string): Promise<string[]> {
+  return findFiles(dir, /^go\.mod$/, GO_IGNORED_DIRS);
+}
+
+export async function hasGoMod(dir: string): Promise<boolean> {
+  if (await fileExists(path.join(dir, "go.mod"))) {
+    return true;
+  }
+  const matches = await findGoModFiles(dir);
+  return matches.length > 0;
+}
