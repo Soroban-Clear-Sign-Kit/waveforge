@@ -32,7 +32,7 @@ export async function r3Check(root: string, _options?: unknown): Promise<CheckRe
       title: "Contributing Guidelines",
       status: "fail",
       message: "CONTRIBUTING.md does not exist in repository root.",
-      fix: "Add a CONTRIBUTING.md file in the repository root.",
+      fix: "Add a CONTRIBUTING.md file in the repository root with setup, test, and Stellar Wave instructions.",
     };
   }
 
@@ -81,7 +81,7 @@ export async function r3Check(root: string, _options?: unknown): Promise<CheckRe
       title: "Contributing Guidelines",
       status: "warn",
       message: `CONTRIBUTING.md is missing: ${missingWarnings.join(", ")}.`,
-      fix: "Add setup and test instructions and describe participation in the Stellar Wave program.",
+      fix: "Update CONTRIBUTING.md to include setup instructions, test instructions, and Stellar Wave participation details.",
     };
   }
 

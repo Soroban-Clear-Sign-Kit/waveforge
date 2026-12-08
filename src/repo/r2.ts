@@ -25,7 +25,7 @@ export async function r2Check(root: string, _options?: unknown): Promise<CheckRe
       title: "README Documentation",
       status: "fail",
       message: "README.md does not exist in repository root.",
-      fix: "Add a README.md file in the repository root.",
+      fix: "Add a README.md file in the repository root describing the project and setup steps.",
     };
   }
 

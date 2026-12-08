@@ -162,7 +162,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
         status: "warn",
         message: `SEP-1 stellar.toml validation warning (${stellarTomlWarnings.length} issue(s)).`,
         evidence: stellarTomlWarnings,
-        fix: "Fix TOML syntax and ensure NETWORK_PASSPHRASE in stellar.toml matches the target Stellar network.",
+        fix: "Update stellar.toml to fix TOML syntax and match NETWORK_PASSPHRASE to the target Stellar network.",
       };
     }
 
@@ -187,7 +187,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       title: "On-Chain Contract Verification",
       status: "skipped",
       message: "No contract IDs found in README.md, docs/*.md, or deployment manifests.",
-      fix: "Document deployed contract IDs in README.md or docs/ when deployed.",
+      fix: "Add deployed contract IDs to README.md or docs/ once deployed.",
     };
   }
 
@@ -216,7 +216,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       status: "warn",
       message: `Invalid contract ID StrKey checksum found: ${invalidCandidates.map((c) => `${c.id} (${c.file}:${c.line})`).join(", ")}.`,
       evidence: invalidCandidates.map((c) => `Invalid StrKey: ${c.id} at ${c.file}:${c.line}`),
-      fix: "Ensure contract IDs in README.md, docs/*.md, and manifests are valid StrKey-encoded Soroban contract addresses (C...).",
+      fix: "Replace invalid contract IDs in README.md, docs/*.md, and manifests with valid StrKey-encoded Soroban addresses (C...).",
     };
   }
 
@@ -239,7 +239,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       status: "skipped",
       message: "Mainnet requires --rpc-url (no default mainnet URL).",
       evidence: ["Stellar mainnet has no default public RPC endpoint. Specify --rpc-url <url>."],
-      fix: "Pass an explicit Soroban RPC URL using --rpc-url <url> when targeting mainnet.",
+      fix: "Configure an explicit Soroban RPC URL via --rpc-url <url> when targeting mainnet.",
     };
   }
 
@@ -250,7 +250,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       title: "On-Chain Contract Verification",
       status: "skipped",
       message: `No RPC URL configured for network '${network}'.`,
-      fix: "Specify an RPC endpoint using --rpc-url <url>.",
+      fix: "Configure an RPC endpoint via --rpc-url <url>.",
     };
   }
 
@@ -461,7 +461,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       status: "warn",
       message: `Found ${invalidCandidates.length} invalid contract ID StrKey(s).`,
       evidence,
-      fix: "Correct invalid StrKey contract IDs in README.md and docs/*.md.",
+      fix: "Replace invalid StrKey contract IDs in README.md and docs/*.md with valid contract addresses.",
     };
   }
 
@@ -473,7 +473,7 @@ export async function r8Check(root = ".", options: R8CheckOptions = {}): Promise
       status: "warn",
       message: `SEP-1 stellar.toml validation warning (${stellarTomlWarnings.length} issue(s)).`,
       evidence,
-      fix: "Fix TOML syntax and ensure NETWORK_PASSPHRASE in stellar.toml matches the target Stellar network.",
+      fix: "Update stellar.toml to fix TOML syntax and match NETWORK_PASSPHRASE to the target Stellar network.",
     };
   }
 

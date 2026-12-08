@@ -479,5 +479,16 @@ describe("runRepoChecks across fixtures", () => {
   });
 });
 
+describe("Diagnostic fix message style consistency (#2)", () => {
+  const IMPERATIVE_VERB_REGEX = /^(Add|Align|Configure|Create|Deploy|Document|Extend|Remove|Replace|Restore|Run|Update|Verify)\b/;
 
-
+  it("emits concise imperative single-sentence fix recommendations across failing/warning checks", async () => {
+    const report = await runRepoChecks(path.join(FIXTURES_DIR, "missing-everything"), { offline: true });
+    const fixes = report.results.filter((r) => r.status !== "pass" && typeof r.fix === "string");
+    expect(fixes.length).toBeGreaterThanOrEqual(6);
+    for (const res of fixes) {
+      expect(res.fix).toMatch(IMPERATIVE_VERB_REGEX);
+      expect(res.fix!.endsWith(".")).toBe(true);
+    }
+  });
+});

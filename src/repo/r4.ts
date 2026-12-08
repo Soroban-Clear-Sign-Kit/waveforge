@@ -20,7 +20,7 @@ export async function r4Check(root: string, _options?: unknown): Promise<CheckRe
       title: "Security Policy",
       status: "warn",
       message: "SECURITY.md does not exist in repository root.",
-      fix: "Add a SECURITY.md file detailing vulnerability reporting procedures.",
+      fix: "Add a SECURITY.md file in the repository root or .github/ detailing vulnerability reporting procedures.",
     };
   }
 
