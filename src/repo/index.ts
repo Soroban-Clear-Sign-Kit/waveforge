@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { CheckResult, Report } from "../report.js";
 import { score, summarizeResults } from "../report.js";
-import { fileExists, readTextFile } from "../util/fs.js";
+import { fileExists, findFiles, hasGoMod, readTextFile } from "../util/fs.js";
 import { r1Check } from "./r1.js";
 import { r2Check } from "./r2.js";
 import { r3Check } from "./r3.js";
@@ -44,8 +44,30 @@ export const repoChecks: RepoCheck[] = [
   r13Check,
 ];
 
+export type ProjectType = "node" | "rust" | "go";
+
+export async function detectProjectTypes(repoPath: string): Promise<ProjectType[]> {
+  const types: ProjectType[] = [];
+  if (await fileExists(path.join(repoPath, "package.json"))) {
+    types.push("node");
+  }
+  const cargoFiles = await findFiles(
+    repoPath,
+    /^Cargo\.toml$/,
+    new Set(["target", "node_modules", ".git", "dist", "fixtures", "examples"]),
+  );
+  if (cargoFiles.length > 0) {
+    types.push("rust");
+  }
+  if (await hasGoMod(repoPath)) {
+    types.push("go");
+  }
+  return types;
+}
+
 export interface CheckOptions {
   offline?: boolean;
+  projectTypes?: ProjectType[];
   network?: string;
   rpcUrl?: string;
   rpc?: import("./r8.js").RpcClientLike;
@@ -89,8 +111,10 @@ async function loadWaveforgeRc(repoPath: string): Promise<WaveforgeRcConfig | nu
 export async function runRepoChecks(repoPath: string, options: CheckOptions = {}): Promise<Report> {
   const results: CheckResult[] = [];
   const rc = await loadWaveforgeRc(repoPath);
+  const projectTypes = options.projectTypes ?? (await detectProjectTypes(repoPath));
   const currentOptions: CheckOptions = {
     ...options,
+    projectTypes,
     minTtlLedgers: options.minTtlLedgers ?? rc?.minTtlLedgers,
   };
 

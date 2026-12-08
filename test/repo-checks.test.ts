@@ -12,7 +12,7 @@ import { r6Check } from "../src/repo/r6.js";
 import { r7Check } from "../src/repo/r7.js";
 import { r9Check } from "../src/repo/r9.js";
 import { r10Check } from "../src/repo/r10.js";
-import { runRepoChecks } from "../src/repo/index.js";
+import { detectProjectTypes, runRepoChecks } from "../src/repo/index.js";
 import { formatText, formatMarkdown, formatJson } from "../src/report.js";
 
 import type { CheckResult } from "../src/report.js";
@@ -479,5 +479,53 @@ describe("runRepoChecks across fixtures", () => {
   });
 });
 
+describe("R6 - Go language detection and CI verification (#9)", () => {
+  it("detects Go project type via go.mod and supports hybrid repositories", async () => {
+    expect(await detectProjectTypes(path.join(FIXTURES_DIR, "go-project"))).toContain("go");
+    const hybridTypes = await detectProjectTypes(path.join(FIXTURES_DIR, "go-project-no-test"));
+    expect(hybridTypes).toContain("go");
+    expect(hybridTypes).toContain("node");
+    expect(await detectProjectTypes(path.join(FIXTURES_DIR, "good"))).not.toContain("go");
+  });
 
+  it("passes on go-project with pull_request workflow running go test and golangci-lint", async () => {
+    const res = await r6Check(path.join(FIXTURES_DIR, "go-project"));
+    expect(res.id).toBe("R6");
+    expect(res.status).toBe("pass");
+    expect(res.message).toMatch(/go test/i);
+    expect(res.evidence?.some((e) => e.includes("go.mod"))).toBe(true);
+  });
 
+  it("warns on go-project-no-lint when go test runs but Go linter is omitted", async () => {
+    const res = await r6Check(path.join(FIXTURES_DIR, "go-project-no-lint"));
+    expect(res.id).toBe("R6");
+    expect(res.status).toBe("warn");
+    expect(res.message).toMatch(/golangci-lint|staticcheck/i);
+    expect(res.fix).toMatch(/golangci-lint|staticcheck/i);
+  });
+
+  it("fails on hybrid go-project-no-test when CI runs npm test but omits go test", async () => {
+    const res = await r6Check(path.join(FIXTURES_DIR, "go-project-no-test"));
+    expect(res.id).toBe("R6");
+    expect(res.status).toBe("fail");
+    expect(res.message).toMatch(/go test/i);
+  });
+
+  it("passes when Go CI uses staticcheck in run step and integrates via runRepoChecks", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "waveforge-go-staticcheck-"));
+    try {
+      await fs.writeFile(path.join(tmp, "go.mod"), "module example.com/test\n\ngo 1.22\n");
+      const wfDir = path.join(tmp, ".github", "workflows");
+      await fs.mkdir(wfDir, { recursive: true });
+      await fs.writeFile(
+        path.join(wfDir, "ci.yml"),
+        "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: go test ./...\n      - run: staticcheck ./...\n",
+      );
+      const report = await runRepoChecks(tmp, { offline: true });
+      const r6 = report.results.find((r) => r.id === "R6");
+      expect(r6?.status).toBe("pass");
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
