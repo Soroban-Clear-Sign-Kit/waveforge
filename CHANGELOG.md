@@ -5,6 +5,11 @@ All notable changes to `waveforge-stellar` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-08
+
+### Added
+- **Cross-Module & `macro_rules!` Auth Resolution (`R12`)**: Upgraded `src/repo/r12.ts` with `buildWorkspaceAuthorizedSet()` to index helper functions (bare and module-qualified, e.g. `auth::require_admin`) and `macro_rules!` auth macros (e.g. `ensure_admin!`) across all non-test `.rs` files in the repository with bounded, cycle-safe transitive resolution (up to 5 hops).
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

@@ -466,3 +466,16 @@
   - `gh pr close` on `#10`–`#19`: passed (0 open stale PRs remaining)
   - `npm whoami`: 401 Unauthorized (maintainer must run `npm login && npm publish`)
 - **Open issues**: Maintainer to run `npm login && npm publish` to publish `waveforge-stellar@0.4.0` to npm.
+
+
+## 2026-12-08 - Step 23: Cross-Module & `macro_rules!` Auth Resolution in R12 (`v0.4.1`)
+- **What was built**:
+  - Upgraded `src/repo/r12.ts` with `buildWorkspaceAuthorizedSet()` to index functions (unqualified and module-qualified, e.g. `auth::require_admin`) and `macro_rules!` auth macros (e.g. `ensure_admin!`) across all non-test `.rs` files in the workspace with bounded, cycle-safe transitive resolution (up to 5 hops).
+  - Added cross-module and `macro_rules!` integration test in `test/r12.test.ts` (`src/auth.rs` -> `src/macros.rs` -> `src/lib.rs`).
+  - Updated `README.md`, `CHANGELOG.md`, and bumped version to `0.4.1`.
+- **Commands run with results**:
+  - `node .\node_modules\tsup\dist\cli-default.js`: passed
+  - `node .\node_modules\typescript\bin\tsc --noEmit`: passed (0 errors)
+  - `node .\node_modules\eslint\bin\eslint.js .`: passed (0 errors, 0 warnings)
+  - `node .\node_modules\vitest\vitest.mjs run`: passed (15 test files, 162 passed, 1 skipped, 20.19s)
+- **Open issues**: Maintainer to run `npm login; npm publish` to publish `waveforge-stellar@0.4.1` to npm.

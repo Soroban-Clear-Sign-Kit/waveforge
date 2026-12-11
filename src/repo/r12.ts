@@ -7,18 +7,24 @@ import { isRustTestFile, stripRustCommentsAndStrings } from "./rust-scan.js";
 
 const PUB_FN_REGEX = /\bpub\s+(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*(?:<[^>]*>)?\s*\(/;
 const ANY_FN_REGEX = /\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*(?:<[^>]*>)?\s*\(/;
+const MACRO_RULES_REGEX = /\bmacro_rules!\s+([a-zA-Z_][a-zA-Z0-9_]*)\b/;
 const CONTRACTIMPL_REGEX = /#\[\s*contractimpl\b[^\]]*\]/;
 const STORAGE_ACCESS_REGEX = /\.storage\s*\(\s*\)/;
 const MUTATION_CALL_REGEX = /\.(?:set|remove|update)\s*\(|update_current_contract_wasm\s*\(/;
 const AUTH_CALL_REGEX = /\.require_auth(?:_for_args)?\s*\(/;
-const CALL_IDENT_REGEX = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g;
+const CALL_IDENT_REGEX = /\b(?:([a-zA-Z_][a-zA-Z0-9_]*)::)?([a-zA-Z_][a-zA-Z0-9_]*)\s*(!)?\s*[({[]/g;
 
-const MAX_HELPER_DEPTH = 3;
+const MAX_HELPER_DEPTH = 5;
 
 export interface MutatingFn {
   name: string;
   line: number;
   hasAuth: boolean;
+}
+
+interface CallableSymbol {
+  keys: string[];
+  body: string;
 }
 
 function countBraces(line: string): { open: number; close: number } {
@@ -31,26 +37,43 @@ function countBraces(line: string): { open: number; close: number } {
   return { open, close };
 }
 
-function extractCalledFunctions(body: string, selfName: string): Set<string> {
+function moduleNameFromPath(relPath?: string): string | null {
+  if (!relPath) return null;
+  const normalized = relPath.replace(/\\/g, "/");
+  const base = path.basename(normalized, ".rs");
+  if (base === "mod") {
+    const parent = path.basename(path.dirname(normalized));
+    return parent && parent !== "src" && parent !== "." ? parent : null;
+  }
+  if (base === "lib" || base === "main") return null;
+  return base;
+}
+
+function extractCalledSymbols(body: string, selfKeys: ReadonlySet<string>): Set<string> {
   const called = new Set<string>();
   CALL_IDENT_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = CALL_IDENT_REGEX.exec(body)) !== null) {
-    const ident = match[1]!;
-    if (ident !== selfName) {
-      called.add(ident);
+    const modPrefix = match[1];
+    const ident = match[2]!;
+    const isMacro = Boolean(match[3]);
+    const suffix = isMacro ? "!" : "";
+    const bare = `${ident}${suffix}`;
+    if (!selfKeys.has(bare)) {
+      called.add(bare);
+    }
+    if (modPrefix && modPrefix !== "Self" && modPrefix !== "self" && modPrefix !== "crate" && modPrefix !== "super") {
+      const qualified = `${modPrefix}::${bare}`;
+      if (!selfKeys.has(qualified)) {
+        called.add(qualified);
+      }
     }
   }
   return called;
 }
 
-/**
- * Indexes all functions in a stripped Rust source file (outside `#[cfg(test)]`)
- * and resolves which functions invoke `require_auth` / `require_auth_for_args`
- * directly or transitively up to `MAX_HELPER_DEPTH` hops (cycle-safe).
- */
-function buildAuthorizedHelperSet(lines: string[]): Set<string> {
-  const fnBodies = new Map<string, string>();
+function collectSymbolsFromLines(lines: string[], modName: string | null): CallableSymbol[] {
+  const symbols: CallableSymbol[] = [];
 
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i]!.trim();
@@ -69,10 +92,11 @@ function buildAuthorizedHelperSet(lines: string[]): Set<string> {
       continue;
     }
 
-    const match = ANY_FN_REGEX.exec(trimmed);
-    if (!match) continue;
+    const fnMatch = ANY_FN_REGEX.exec(trimmed);
+    const macroMatch = fnMatch ? null : MACRO_RULES_REGEX.exec(trimmed);
+    if (!fnMatch && !macroMatch) continue;
 
-    const fnName = match[1]!;
+    const name = fnMatch ? fnMatch[1]! : `${macroMatch![1]!}!`;
     const bodyLines: string[] = [];
     let depth = 0;
     let enteredBody = false;
@@ -94,29 +118,58 @@ function buildAuthorizedHelperSet(lines: string[]): Set<string> {
       }
     }
 
-    const body = bodyLines.join("\n");
-    const existing = fnBodies.get(fnName);
-    fnBodies.set(fnName, existing ? `${existing}\n${body}` : body);
+    const keys = [name];
+    if (modName) {
+      keys.push(`${modName}::${name}`);
+    }
+    symbols.push({ keys, body: bodyLines.join("\n") });
+  }
+
+  return symbols;
+}
+
+/**
+ * Resolves all functions and `macro_rules!` macros across one or more stripped
+ * Rust files that invoke `require_auth` / `require_auth_for_args` directly or
+ * transitively (up to `MAX_HELPER_DEPTH` hops, cycle-safe).
+ */
+export function buildWorkspaceAuthorizedSet(
+  strippedFiles: Array<{ relPath?: string; lines: string[] }>,
+): Set<string> {
+  const symbolBodies = new Map<string, string>();
+  const symbolSelfKeys = new Map<string, Set<string>>();
+
+  for (const file of strippedFiles) {
+    const modName = moduleNameFromPath(file.relPath);
+    const symbols = collectSymbolsFromLines(file.lines, modName);
+    for (const sym of symbols) {
+      const selfSet = new Set(sym.keys);
+      for (const key of sym.keys) {
+        const existing = symbolBodies.get(key);
+        symbolBodies.set(key, existing ? `${existing}\n${sym.body}` : sym.body);
+        symbolSelfKeys.set(key, selfSet);
+      }
+    }
   }
 
   const authorized = new Set<string>();
   const callGraph = new Map<string, Set<string>>();
 
-  for (const [name, body] of fnBodies.entries()) {
+  for (const [key, body] of symbolBodies.entries()) {
     if (AUTH_CALL_REGEX.test(body)) {
-      authorized.add(name);
+      authorized.add(key);
     }
-    callGraph.set(name, extractCalledFunctions(body, name));
+    callGraph.set(key, extractCalledSymbols(body, symbolSelfKeys.get(key) ?? new Set([key])));
   }
 
   // Bounded fixed-point propagation up to MAX_HELPER_DEPTH (cycle-safe)
   for (let hop = 0; hop < MAX_HELPER_DEPTH; hop++) {
     let changed = false;
-    for (const [name, callees] of callGraph.entries()) {
-      if (authorized.has(name)) continue;
+    for (const [key, callees] of callGraph.entries()) {
+      if (authorized.has(key)) continue;
       for (const callee of callees) {
         if (authorized.has(callee)) {
-          authorized.add(name);
+          authorized.add(key);
           changed = true;
           break;
         }
@@ -192,7 +245,7 @@ function scanFnSlice(
     if (mutatesStorage) {
       let hasAuth = AUTH_CALL_REGEX.test(body);
       if (!hasAuth) {
-        const callees = extractCalledFunctions(body, fnName);
+        const callees = extractCalledSymbols(body, new Set([fnName]));
         for (const callee of callees) {
           if (authorizedHelpers.has(callee)) {
             hasAuth = true;
@@ -216,13 +269,16 @@ function scanFnSlice(
  * Analyzes Rust contract source for state-mutating public entrypoints.
  * Strips comments and string/raw-string literals first so braces or
  * commented-out `require_auth()` calls cannot skew results.
- * Performs bounded intra-file helper resolution (up to 3 hops, cycle-safe)
- * and scopes analysis to `#[contractimpl]` blocks when present.
+ * Resolves intra-file and cross-module helpers as well as `macro_rules!` auth macros
+ * (up to 5 hops, cycle-safe) and scopes analysis to `#[contractimpl]` blocks when present.
  */
-export function analyzeRustSource(content: string): MutatingFn[] {
+export function analyzeRustSource(
+  content: string,
+  workspaceAuthorized?: ReadonlySet<string>,
+): MutatingFn[] {
   const stripped = stripRustCommentsAndStrings(content);
   const lines = stripped.split(/\r?\n/);
-  const authorizedHelpers = buildAuthorizedHelperSet(lines);
+  const authorizedHelpers = workspaceAuthorized ?? buildWorkspaceAuthorizedSet([{ lines }]);
 
   const hasContractImpl = lines.some((l) => CONTRACTIMPL_REGEX.test(l));
   if (!hasContractImpl) {
@@ -262,8 +318,8 @@ export function analyzeRustSource(content: string): MutatingFn[] {
 
 /**
  * R12: Checks whether state-mutating public functions in Soroban Rust
- * contracts invoke `require_auth()` or `require_auth_for_args()` directly
- * or via an intra-file authorization helper.
+ * contracts invoke `require_auth()` or `require_auth_for_args()` directly,
+ * via cross-module/workspace helpers, or via `macro_rules!` auth macros.
  */
 export async function r12Check(root: string, options: CheckOptions = {}): Promise<CheckResult> {
   let sorobanFound = options.sorobanCratesFound;
@@ -283,8 +339,7 @@ export async function r12Check(root: string, options: CheckOptions = {}): Promis
   }
 
   const rustFiles = await findRustFiles(root);
-  const missingAuth: string[] = [];
-  const verifiedAuth: string[] = [];
+  const loadedFiles: Array<{ relPath: string; content: string; lines: string[] }> = [];
 
   for (const filePath of rustFiles) {
     const relPath = path.relative(root, filePath).replace(/\\/g, "/");
@@ -293,9 +348,22 @@ export async function r12Check(root: string, options: CheckOptions = {}): Promis
     const content = await readTextFile(filePath);
     if (!content) continue;
 
-    const mutatingFns = analyzeRustSource(content);
+    const stripped = stripRustCommentsAndStrings(content);
+    loadedFiles.push({ relPath, content, lines: stripped.split(/\r?\n/) });
+  }
+
+  // Build workspace-wide authorized helper & macro_rules! index across all non-test Rust files
+  const workspaceAuthorized = buildWorkspaceAuthorizedSet(
+    loadedFiles.map((f) => ({ relPath: f.relPath, lines: f.lines })),
+  );
+
+  const missingAuth: string[] = [];
+  const verifiedAuth: string[] = [];
+
+  for (const file of loadedFiles) {
+    const mutatingFns = analyzeRustSource(file.content, workspaceAuthorized);
     for (const fn of mutatingFns) {
-      const ref = `${relPath}:${fn.line}: pub fn ${fn.name}`;
+      const ref = `${file.relPath}:${fn.line}: pub fn ${fn.name}`;
       if (fn.hasAuth) {
         verifiedAuth.push(ref);
       } else {

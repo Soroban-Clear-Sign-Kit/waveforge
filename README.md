@@ -6,7 +6,7 @@ WaveForge is a TypeScript library and CLI tool that helps Soroban repository mai
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![node version](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
 
-**Current release**: `v0.4.0` · **Network**: Stellar testnet, futurenet, and mainnet (read-only) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **End-to-End Demo**: [examples/soroban-demo/](examples/soroban-demo/README.md)
+**Current release**: `v0.4.1` · **Network**: Stellar testnet, futurenet, and mainnet (read-only) · **Architecture**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **End-to-End Demo**: [examples/soroban-demo/](examples/soroban-demo/README.md)
 
 ---
 
@@ -123,7 +123,7 @@ Every check has an id, a title, a one-line message, and a fix. Network checks re
 | **`R9`** | **Wasm Compilation Target**: Scans docs and scripts for deprecated `wasm32-unknown-unknown` target. | Prevents broken builds and compilation mismatches by ensuring projects target current Stellar CLI standards (`wasm32v1-none`). |
 | **`R10`** | **Secret Key and Environment Safety**: Scans tracked files for Stellar secret seeds (`S...`) and committed `.env` files (except `.env.example`). Never skippable via `.waveforgerc.json`. | Protects repositories from leaked cryptographic credentials, compromised test accounts, and accidental secret commits. |
 | **`R11`** | **Contract Storage TTL Extension**: Scans non-test Soroban Rust sources (ignoring comments, `test.rs`, and `#[cfg(test)]`) for `extend_ttl` calls and reports covered storage tiers (`instance`, `persistent`, `temporary`). | Ensures deployed Soroban contracts actively manage storage lifetimes to avoid state archival under Protocol 20+. |
-| **`R12`** | **Contract State Authorization**: Uses a comment- and string-aware Rust scanner scoped to `#[contractimpl]` blocks with intra-file helper call resolution (up to 3 hops, cycle-safe) to check state-mutating `pub fn` entrypoints (excluding `__constructor`) for `require_auth` / `require_auth_for_args`. | Catches missing caller authorization checks in public contract entrypoints before deployment. |
+| **`R12`** | **Contract State Authorization**: Uses a comment- and string-aware Rust scanner scoped to `#[contractimpl]` blocks with workspace-wide cross-module helper and `macro_rules!` auth macro resolution (up to 5 hops, cycle-safe) to check state-mutating `pub fn` entrypoints (excluding `__constructor`) for `require_auth` / `require_auth_for_args`. | Catches missing caller authorization checks in public contract entrypoints before deployment. |
 | **`R13`** | **Automated Deployment Scripts**: Detects `scripts/deploy.*`, `package.json` deploy scripts, and `Makefile` `deploy:` targets. | Provides contributors with reproducible testnet deployment workflows out of the box. |
 
 ---
@@ -204,7 +204,7 @@ Repositories may optionally place a `.waveforgerc.json` file in the root directo
 ## Known Limitations
 
 - **Heuristics, not formal verification**: WaveForge provides automated checks to help maintainers prepare repositories and issues. Passing WaveForge checks does not guarantee smart contract security or acceptance into Stellar Wave; official evaluation remains solely with Stellar Wave organizers.
-- **Intra-file Rust analysis (`R11`, `R12`)**: `R12` resolves `require_auth()` calls directly and through intra-file helpers (up to 3 hops, cycle-safe), but does not perform cross-module/cross-crate Rust compiler analysis. If authorization is delegated to another module or macro, `R12` may emit a warning; conversely, `R11` verifies presence of `extend_ttl` calls but does not prove every storage key is bumped on every code path.
+- **Static Rust analysis boundaries (`R11`, `R12`)**: `R12` resolves `require_auth()` directly, through cross-module/workspace helper functions, and through `macro_rules!` auth macros (up to 5 hops, cycle-safe), but does not expand external procedural macros or perform full rustc MIR/dataflow analysis. Conversely, `R11` verifies presence of `extend_ttl` calls in non-test code but does not prove every storage key is bumped on every code path.
 - **Mainnet RPC endpoint**: Stellar mainnet has no default unauthenticated public Soroban RPC URL, so `--network=mainnet` requires an explicit `--rpc-url=<url>` (otherwise `R8` returns `skipped`).
 - **Scope boundary**: GitHub Action bundling, PR/issue comments, and job summaries are owned by [waveforge-action](https://github.com/Soroban-Clear-Sign-Kit/waveforge-action), not this package.
 

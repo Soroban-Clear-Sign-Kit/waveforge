@@ -173,6 +173,63 @@ describe("R12 - Contract State Authorization", () => {
     });
   });
 
+  it("resolves cross-module helpers and macro_rules! auth macros across workspace files", async () => {
+    await withTempRepo(async (dir) => {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "Cargo.toml"),
+        '[package]\nname = "vault"\nversion = "0.1.0"\n\n[dependencies]\nsoroban-sdk = "22.0.0"\n',
+      );
+      fs.writeFileSync(
+        path.join(dir, "src", "auth.rs"),
+        [
+          "use soroban_sdk::{Address, Env};",
+          "pub fn require_admin(env: &Env) {",
+          "    let admin: Address = env.storage().instance().get(&0u32).unwrap();",
+          "    admin.require_auth();",
+          "}",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(dir, "src", "macros.rs"),
+        [
+          "#[macro_export]",
+          "macro_rules! ensure_admin {",
+          "    ($env:expr) => {",
+          "        crate::auth::require_admin($env);",
+          "    };",
+          "}",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(dir, "src", "lib.rs"),
+        [
+          "mod auth;",
+          "mod macros;",
+          "#[contractimpl]",
+          "impl Vault {",
+          "    pub fn set_fee(env: Env, fee: u32) {",
+          "        auth::require_admin(&env);",
+          "        env.storage().instance().set(&1u32, &fee);",
+          "    }",
+          "    pub fn pause(env: Env, paused: bool) {",
+          "        ensure_admin!(&env);",
+          "        env.storage().instance().set(&2u32, &paused);",
+          "    }",
+          "    pub fn unprotected(env: Env, val: u32) {",
+          "        env.storage().instance().set(&3u32, &val);",
+          "    }",
+          "}",
+        ].join("\n"),
+      );
+
+      const result = await r12Check(dir, { sorobanCratesFound: true });
+      expect(result.status).toBe("warn");
+      expect(result.evidence).toHaveLength(1);
+      expect(result.evidence?.[0]).toContain("pub fn unprotected");
+    });
+  });
+
   it("integrates into runRepoChecks and evaluates R12", async () => {
     const report = await runRepoChecks(path.resolve("test/fixtures/repos/soroban-good"), {
       offline: true,
